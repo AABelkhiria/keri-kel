@@ -1,7 +1,7 @@
 #![no_main]
 #![forbid(unsafe_code)]
 
-use keri_kel::{KelError, Kevery};
+use keri_kel::{Escrow, EscrowStore, KelError, Kevery, KeyEventFields, Origin};
 use keri_protocol::event::timestamp::Timestamp;
 use keri_protocol::stream::parse_stream;
 use libfuzzer_sys::fuzz_target;
@@ -15,36 +15,77 @@ fn held<T>(result: Result<T, KelError>) -> T {
 }
 
 fuzz_target!(|data: &[u8]| {
-    // Any stream of events and receipts, in any order: nothing panics, every accepted log can write
-    // its state, every accepted delegated inception holds the delegating event that approved it,
-    // and processing escrows twice in a row changes nothing the second time.
+    // Any stream of events and receipts, in any order, from either origin, with some identifiers
+    // owned: nothing panics, every accepted log can write its state, every accepted delegated
+    // inception holds the delegating event that approved it unless something is owned, nothing is
+    // a misfit when nothing is owned, and once the escrows have settled another pass changes
+    // nothing.
+    let Some((&choice, data)) = data.split_first() else {
+        return;
+    };
     let Ok(now) = Timestamp::parse("2021-01-01T00:00:00.000000+00:00") else {
         return;
     };
     let Ok(messages) = parse_stream(data) else {
         return;
     };
+    // The low bits choose what is owned: nothing, every identifier, or every first witness.
     let mut kevery = Kevery::new();
     for message in &messages {
-        if let Err(KelError::Store { .. }) = kevery.process(message, &now) {
+        let Ok(event) = KeyEventFields::read(message.event()) else {
+            continue;
+        };
+        match choice & 3 {
+            1 => kevery.own(event.identifier().clone()),
+            2 => {
+                if let Some(witness) = event.witnesses().first() {
+                    kevery.own(witness.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    let owning = !kevery.owned().is_empty();
+    for (index, message) in messages.iter().enumerate() {
+        // The higher bits choose which messages are offered as local.
+        let origin = if (choice >> 2) >> (index % 6) & 1 == 1 {
+            Origin::Local
+        } else {
+            Origin::Remote
+        };
+        if let Err(KelError::Store { .. }) = kevery.process_from(message, origin, &now) {
             panic!("the memory store failed");
         }
         held(kevery.process_escrows(&now));
+    }
+    if !owning {
+        let misfits = kevery.store().escrowed_for(Escrow::Misfit);
+        assert!(
+            misfits.is_ok_and(|misfits| misfits.is_empty()),
+            "a misfit with nothing owned"
+        );
+    }
+    // An event freed late in a pass is retried in the next one, so let the escrows settle.
+    for _ in 0..=messages.len() {
+        let before = held(kevery.escrowed_event_count());
+        if held(kevery.process_escrows(&now)) == 0 && held(kevery.escrowed_event_count()) == before {
+            break;
+        }
     }
     let escrowed = held(kevery.escrowed_event_count());
     let waiting = held(kevery.waiting_receipt_count());
     assert_eq!(
         held(kevery.process_escrows(&now)),
         0,
-        "a second escrow pass accepted something"
+        "a pass over settled escrows accepted something"
     );
     assert_eq!(held(kevery.escrowed_event_count()), escrowed);
     assert!(held(kevery.waiting_receipt_count()) <= waiting);
     for message in &messages {
-        if let Ok(event) = keri_kel::KeyEventFields::read(message.event()) {
+        if let Ok(event) = KeyEventFields::read(message.event()) {
             if let Some(kever) = held(kevery.kever(event.identifier())) {
                 assert!(kever.state().is_ok(), "an accepted log could not write its state");
-                if kever.delegator().is_some() {
+                if kever.delegator().is_some() && !owning {
                     let inception = held(kevery.logged(event.identifier(), 0));
                     assert!(
                         inception.is_some_and(|logged| logged.delegation().is_some()),

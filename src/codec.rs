@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use crate::endpoint::{EndRoleRecord, LocationRecord};
 use crate::error::{Escrow, KelError};
 use crate::event::EventSeal;
-use crate::kever::Kever;
+use crate::kever::{Kever, Origin};
 use crate::kevery::{EscrowedEvent, LoggedEvent, ValidatorReceipt, WaitingReceipt, WaitingSignature};
 use crate::notice::KeyStateNotice;
 use crate::observation::ObservationRecord;
@@ -420,6 +420,7 @@ fn escrow_name(escrow: Escrow) -> &'static str {
         Escrow::PartiallyDelegated => "partially_delegated",
         Escrow::OutOfOrder => "out_of_order",
         Escrow::LikelyDuplicitous => "likely_duplicitous",
+        Escrow::Misfit => "misfit",
     }
 }
 
@@ -434,6 +435,7 @@ fn escrow(name: &str) -> Result<Escrow, KelError> {
         "partially_delegated" => Escrow::PartiallyDelegated,
         "out_of_order" => Escrow::OutOfOrder,
         "likely_duplicitous" => Escrow::LikelyDuplicitous,
+        "misfit" => Escrow::Misfit,
         other => return Err(fail(format!("unknown escrow {other:?}"))),
     })
 }
@@ -448,6 +450,9 @@ struct EscrowedMirror {
     witness_signatures: Vec<String>,
     source: Option<SourceMirror>,
     since: String,
+    /// Absent from records written before origins were kept, all of which were remote.
+    #[serde(default)]
+    local: bool,
 }
 
 impl EscrowedMirror {
@@ -461,6 +466,7 @@ impl EscrowedMirror {
             witness_signatures: signatures_text(&escrowed.witness_signatures)?,
             source: escrowed.source.as_ref().map(SourceMirror::write).transpose()?,
             since: escrowed.since.as_str().to_owned(),
+            local: escrowed.origin == Origin::Local,
         })
     }
 
@@ -474,6 +480,7 @@ impl EscrowedMirror {
             witness_signatures: signatures(&self.witness_signatures)?,
             source: self.source.as_ref().map(SourceMirror::read).transpose()?,
             since: timestamp(&self.since)?,
+            origin: if self.local { Origin::Local } else { Origin::Remote },
         })
     }
 }

@@ -181,7 +181,7 @@ impl<S: Store> Kevery<S> {
                         return Ok(None);
                     }
                 } else if let Some(sequence_number) = arguments.sequence_floor()
-                    && (kever.sequence_number() < sequence_number || !self.fully_witnessed(&text, &kever)?)
+                    && (kever.sequence_number() < sequence_number || !self.latest_witnessed(&text, &kever)?)
                 {
                     return Ok(None);
                 }
@@ -198,7 +198,7 @@ impl<S: Store> Kevery<S> {
                 }))
             }
             "ksn" => {
-                if !self.fully_witnessed(&text, &kever)? {
+                if !self.latest_witnessed(&text, &kever)? {
                     return Ok(None);
                 }
                 Ok(Some(Answer::KeyState(Box::new(kever.state()?))))
@@ -212,7 +212,7 @@ impl<S: Store> Kevery<S> {
 
     /// keripy's `fullyWitnessed` of the latest event: its witness signatures meet the witness
     /// threshold in force.
-    fn fully_witnessed(&self, identifier: &str, kever: &Kever) -> Result<bool, KelError> {
+    fn latest_witnessed(&self, identifier: &str, kever: &Kever) -> Result<bool, KelError> {
         let latest = self
             .store
             .event(identifier, kever.sequence_number())
@@ -300,7 +300,7 @@ impl<S: Store> Kevery<S> {
 }
 
 /// Whether `logged` is fully witnessed against the witness threshold in force.
-fn witnessed(logged: Option<&LoggedEvent>, kever: &Kever) -> bool {
+pub(crate) fn witnessed(logged: Option<&LoggedEvent>, kever: &Kever) -> bool {
     let threshold = usize::try_from(kever.witness_threshold()).unwrap_or(usize::MAX);
     logged.is_some_and(|logged| logged.witness_signatures().len() >= threshold)
 }

@@ -60,6 +60,15 @@
 //! counts toward the witness threshold. It is stored as the witness signature it is here, as
 //! keripy's `processReceipt` does for the same couple arriving in a receipt message.
 //!
+//! A `Kevery` may be told which identifiers its process controls ([`Kevery::owning`],
+//! [`Kevery::own`]), keripy's `prefixes`, and each message says where it came from
+//! ([`Kevery::process_from`]). An event of an owned identifier, or one a witness among them
+//! receipts, offered locally is accepted once fully signed, without waiting for witnesses or a
+//! delegator; [`Kevery::fully_witnessed`] says when its receipts have arrived. The same event from
+//! elsewhere, or a delegated event from elsewhere naming an owned delegator, is a misfit: kept
+//! aside and never accepted. A misfit is dropped once its event is accepted locally, where keripy
+//! keeps it for good. With nothing owned, origin changes nothing.
+//!
 //! Escrowed items keep the time they were first escrowed. keripy drops out-of-order events after
 //! twenty minutes and everything else after an hour; [`Kevery::expire_escrows`] drops everything
 //! escrowed before a cutoff the caller chooses, since this crate reads no clock.
@@ -79,9 +88,9 @@ use keri_protocol::stream::{FirstSeenReplayCouple, Message, ReceiptQuadruple, Tr
 
 use crate::error::{Escrow, KelError};
 use crate::event::{EventSeal, KeyEventFields};
-use crate::kever::{Delegations, Kever, Offer, Verified, verified, witness_keys};
+use crate::kever::{Delegations, Kever, Offer, Origin, Verified, verified, witness_keys};
 use crate::notice::NoticeTrust;
-use crate::query::Answered;
+use crate::query::{Answered, witnessed};
 use crate::store::{MemoryStore, Store};
 
 /// What became of one processed message.
@@ -260,9 +269,16 @@ pub struct EscrowedEvent {
     pub(crate) witness_signatures: Vec<IndexedSignature>,
     pub(crate) source: Option<SealSourceCouple>,
     pub(crate) since: Timestamp,
+    pub(crate) origin: Origin,
 }
 
 impl EscrowedEvent {
+    /// Returns where the event came from; local once any offer of it was.
+    #[must_use]
+    pub const fn origin(&self) -> Origin {
+        self.origin
+    }
+
     /// Returns why the event waits.
     #[must_use]
     pub const fn reason(&self) -> Escrow {
@@ -435,6 +451,7 @@ impl WaitingReceipt {
 pub struct Kevery<S = MemoryStore> {
     pub(crate) store: S,
     pub(crate) trust: NoticeTrust,
+    pub(crate) owned: Vec<IdentifierPrefix>,
     pub(crate) answers: Vec<Answered>,
 }
 
@@ -452,6 +469,7 @@ impl<S: Store> Kevery<S> {
         Self {
             store,
             trust: NoticeTrust::default(),
+            owned: Vec::new(),
             answers: Vec::new(),
         }
     }
@@ -470,6 +488,49 @@ impl<S: Store> Kevery<S> {
         &self.trust
     }
 
+    /// Treats `prefixes` as controlled by this process, keripy's `prefixes`. Like the trust policy
+    /// this is configuration, not stored state.
+    #[must_use]
+    pub fn owning(mut self, prefixes: impl IntoIterator<Item = IdentifierPrefix>) -> Self {
+        for prefix in prefixes {
+            self.own(prefix);
+        }
+        self
+    }
+
+    /// Adds an identifier this process controls. Call it before offering the identifier's
+    /// inception.
+    pub fn own(&mut self, prefix: IdentifierPrefix) {
+        if !self.owned.contains(&prefix) {
+            self.owned.push(prefix);
+        }
+    }
+
+    /// Returns the identifiers this process controls.
+    #[must_use]
+    pub fn owned(&self) -> &[IdentifierPrefix] {
+        &self.owned
+    }
+
+    /// keripy's `fullyWitnessed`: whether the accepted event at `sequence_number` holds witness
+    /// signatures to the identifier's current witness threshold. False when no such event is
+    /// accepted.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KelError::Store`] when the store fails.
+    pub fn fully_witnessed(&self, identifier: &IdentifierPrefix, sequence_number: u128) -> Result<bool, KelError> {
+        let identifier = qb64(identifier)?;
+        let Some(kever) = self.store.kever(&identifier).map_err(KelError::store)? else {
+            return Ok(false);
+        };
+        let logged = self
+            .store
+            .event(&identifier, sequence_number)
+            .map_err(KelError::store)?;
+        Ok(witnessed(logged.as_ref(), &kever))
+    }
+
     /// Returns the store.
     #[must_use]
     pub const fn store(&self) -> &S {
@@ -482,7 +543,16 @@ impl<S: Store> Kevery<S> {
         self.store
     }
 
-    /// Processes one message, first seen at `now`.
+    /// Processes one message received from elsewhere, first seen at `now`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::process_from`].
+    pub fn process(&mut self, message: &Message, now: &Timestamp) -> Result<Processed, KelError> {
+        self.process_from(message, Origin::Remote, now)
+    }
+
+    /// Processes one message from `origin`, first seen at `now`.
     ///
     /// # Errors
     ///
@@ -502,7 +572,7 @@ impl<S: Store> Kevery<S> {
     ///   [`KelError::KeyStateMismatch`] for a refused key state notice.
     /// - A query returns [`KelError::Event`] when unreadable, [`KelError::UnsupportedQueryRoute`],
     ///   [`KelError::QueryWithoutRequester`], and [`KelError::QueryUnanswerable`].
-    pub fn process(&mut self, message: &Message, now: &Timestamp) -> Result<Processed, KelError> {
+    pub fn process_from(&mut self, message: &Message, origin: Origin, now: &Timestamp) -> Result<Processed, KelError> {
         let kind = message
             .event()
             .event_kind()
@@ -530,6 +600,7 @@ impl<S: Store> Kevery<S> {
             witness_signatures: attachments.witness_signatures(),
             // keripy's parser takes the last seal source couple when there are several.
             source: attachments.seal_source_couples().last().copied(),
+            origin,
             first_seen_at: now.clone(),
         };
         let processed = self.process_event(&offer, false)?;
@@ -563,10 +634,12 @@ impl<S: Store> Kevery<S> {
                     store: &self.store,
                     eager,
                 },
+                &self.owned,
             );
             return match incepted {
                 Ok((kever, verified)) => {
-                    let logged = logged(raw, &event, verified, &kever, &offer.first_seen_at);
+                    let mut logged = logged(raw, &event, verified, &kever, &offer.first_seen_at);
+                    self.absorb_escrowed(&identifier, &mut logged)?;
                     self.store
                         .accept(&identifier, kever, 0, logged)
                         .map_err(KelError::store)?;
@@ -620,10 +693,12 @@ impl<S: Store> Kevery<S> {
                 store: &self.store,
                 eager,
             },
+            &self.owned,
         );
         match updated {
             Ok(verified) => {
-                let logged = logged(raw, &event, verified, &kever, &offer.first_seen_at);
+                let mut logged = logged(raw, &event, verified, &kever, &offer.first_seen_at);
+                self.absorb_escrowed(&identifier, &mut logged)?;
                 // A recovery rotation supersedes the event at its sequence number and every one
                 // after it; the store moves them aside.
                 self.store
@@ -637,8 +712,8 @@ impl<S: Store> Kevery<S> {
     }
 
     /// Keeps an event that cannot be decided yet, merging what was offered with what an earlier
-    /// offer left: keripy's `escrowOOEvent`, `escrowPSEvent`, `escrowPWEvent`, `escrowPDEvent` and
-    /// `escrowLDEvent`.
+    /// offer left: keripy's `escrowOOEvent`, `escrowPSEvent`, `escrowPWEvent`, `escrowPDEvent`,
+    /// `escrowLDEvent` and `escrowMFEvent`.
     fn escrow_or_refuse(
         &mut self,
         error: KelError,
@@ -656,6 +731,14 @@ impl<S: Store> Kevery<S> {
             .ok_or(KelError::UnexpectedFieldShape { label: "s" })?
             .value();
         let existing = self.store.escrowed(identifier, said).map_err(KelError::store)?;
+        // An event has one entry: a copy from elsewhere does not displace the local offer waiting.
+        if reason == Escrow::Misfit
+            && existing
+                .as_ref()
+                .is_some_and(|existing| existing.origin == Origin::Local && existing.reason != reason)
+        {
+            return Ok(Processed::Escrowed(reason));
+        }
         let entering = existing.as_ref().is_none_or(|existing| existing.reason != reason);
         let mut entry = existing.unwrap_or_else(|| EscrowedEvent {
             reason,
@@ -666,7 +749,11 @@ impl<S: Store> Kevery<S> {
             witness_signatures: Vec::new(),
             source: None,
             since: offer.first_seen_at.clone(),
+            origin: offer.origin,
         });
+        if offer.origin == Origin::Local {
+            entry.origin = Origin::Local;
+        }
         if entering {
             entry.reason = reason;
             entry.arrival = self.store.next_arrival().map_err(KelError::store)?;
@@ -695,6 +782,23 @@ impl<S: Store> Kevery<S> {
             .put_escrowed(identifier, said, entry)
             .map_err(KelError::store)?;
         Ok(Processed::Escrowed(reason))
+    }
+
+    /// Adds to an event being accepted the signatures earlier offers of it left in escrow, where
+    /// they verify: keripy keeps one set of signatures per event, escrowed or accepted.
+    fn absorb_escrowed(&self, identifier: &str, logged: &mut LoggedEvent) -> Result<(), KelError> {
+        let Some(said) = logged.event.said() else {
+            return Ok(());
+        };
+        let Some(escrowed) = self.store.escrowed(identifier, said).map_err(KelError::store)? else {
+            return Ok(());
+        };
+        let raw = logged.event.raw();
+        let (_, signatures) = verified(&escrowed.signatures, &logged.keys, raw);
+        let (_, witness_signatures) = verified(&escrowed.witness_signatures, &witness_keys(&logged.witnesses), raw);
+        merge(&mut logged.signatures, signatures);
+        merge(&mut logged.witness_signatures, witness_signatures);
+        Ok(())
     }
 
     fn unescrow(&mut self, identifier: &str, said: Said) -> Result<(), KelError> {
@@ -973,6 +1077,7 @@ impl<S: Store> Kevery<S> {
                 signatures: &escrowed.signatures,
                 witness_signatures,
                 source,
+                origin: escrowed.origin,
                 first_seen_at: now.clone(),
             };
             match self.process_event(&offer, eager) {
@@ -1035,8 +1140,8 @@ impl<S: Store> Kevery<S> {
             });
         let Some(mut escrowed) = escrowed else {
             return match receipt.signature {
-                WaitingSignature::Witness(_) | WaitingSignature::Validator(_) => Ok(Matched::Kept),
-                WaitingSignature::Couple(_) => self.apply_to_accepted(receipt, &said),
+                WaitingSignature::Validator(_) => Ok(Matched::Kept),
+                WaitingSignature::Witness(_) | WaitingSignature::Couple(_) => self.apply_to_accepted(receipt, &said),
             };
         };
         let Some(witnesses) = escrowed_witnesses(&escrowed.event, current.as_deref()) else {
@@ -1108,11 +1213,13 @@ impl<S: Store> Kevery<S> {
         }
     }
 
-    /// The rest of keripy's `processEscrowUnverNonTrans`: a couple whose event has since been
-    /// accepted is applied to it.
+    /// The rest of keripy's `processEscrowUnverWitness` and `processEscrowUnverNonTrans`: a witness
+    /// signature or couple whose event has since been accepted is applied to it.
     fn apply_to_accepted(&mut self, receipt: &WaitingReceipt, said: &str) -> Result<Matched, KelError> {
-        let WaitingSignature::Couple(couple) = &receipt.signature else {
-            return Ok(Matched::Kept);
+        let couple = match &receipt.signature {
+            WaitingSignature::Couple(couple) => couple,
+            WaitingSignature::Witness(signature) => return self.apply_witness_to_accepted(receipt, signature, said),
+            WaitingSignature::Validator(_) => return Ok(Matched::Kept),
         };
         let identifier = qb64(&receipt.identifier)?;
         let Some(kever) = self.store.kever(&identifier).map_err(KelError::store)? else {
@@ -1150,6 +1257,40 @@ impl<S: Store> Kevery<S> {
                 }
             }
         }
+        self.store
+            .update_event(&identifier, receipt.sequence_number, stored)
+            .map_err(KelError::store)?;
+        Ok(Matched::Applied)
+    }
+
+    /// Adds a witness signature to the accepted event it receipts, verified against the witnesses
+    /// in force at that event.
+    fn apply_witness_to_accepted(
+        &mut self,
+        receipt: &WaitingReceipt,
+        signature: &IndexedSignature,
+        said: &str,
+    ) -> Result<Matched, KelError> {
+        let identifier = qb64(&receipt.identifier)?;
+        let Some(mut stored) = self
+            .store
+            .event(&identifier, receipt.sequence_number)
+            .map_err(KelError::store)?
+        else {
+            return Ok(Matched::Kept);
+        };
+        if stored.event.said() != Some(said) {
+            return Ok(Matched::Dropped);
+        }
+        let (_, verified) = verified(
+            std::slice::from_ref(signature),
+            &witness_keys(&stored.witnesses),
+            stored.event.raw(),
+        );
+        if verified.is_empty() {
+            return Ok(Matched::Dropped);
+        }
+        merge(&mut stored.witness_signatures, verified);
         self.store
             .update_event(&identifier, receipt.sequence_number, stored)
             .map_err(KelError::store)?;

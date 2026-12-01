@@ -12,7 +12,7 @@ use std::error::Error;
 
 use keri_cesr::crypto::signature::IndexedSignature;
 use keri_cesr::sequence::SequenceNumber;
-use keri_kel::{Answer, Answered, Escrow, KelError, Kevery, NoticeTrust, Processed};
+use keri_kel::{Answer, Answered, Escrow, EscrowStore, KelError, Kevery, NoticeTrust, Origin, Processed};
 use keri_protocol::event::timestamp::Timestamp;
 use keri_protocol::prefix::IdentifierPrefix;
 use keri_protocol::stream::Message;
@@ -28,6 +28,9 @@ pub(crate) struct Scenario {
     /// keripy's strict trust policy for key state notices, when the scenario applies it.
     #[serde(default)]
     pub(crate) trust: Option<Trust>,
+    /// The prefixes keripy took for its own.
+    #[serde(default)]
+    pub(crate) owned: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -71,6 +74,9 @@ pub(crate) struct Step {
     pub(crate) raw: String,
     pub(crate) raw_hex: String,
     pub(crate) rust_outcome: String,
+    /// `local` when the message was offered as one the process made.
+    #[serde(default)]
+    pub(crate) origin: Option<String>,
     pub(crate) keripy: KeripyOutcome,
     pub(crate) after: Snapshot,
 }
@@ -159,6 +165,16 @@ pub(crate) struct Snapshot {
     pub(crate) answered: Vec<AnswerSnapshot>,
     #[serde(default)]
     pub(crate) escrowed_queries: usize,
+    /// Every event keripy ever set aside as a misfit; it never removes one.
+    #[serde(default)]
+    pub(crate) misfits: Vec<MisfitSnapshot>,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct MisfitSnapshot {
+    pub(crate) identifier: String,
+    pub(crate) sequence_number: u128,
+    pub(crate) said: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -185,6 +201,9 @@ pub(crate) struct EventSnapshot {
     /// The delegating event stored with a delegated event.
     #[serde(default)]
     pub(crate) delegation: Option<Delegation>,
+    /// keripy's `fullyWitnessed`, recorded where the scenario owns prefixes.
+    #[serde(default)]
+    pub(crate) fully_witnessed: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -228,6 +247,7 @@ pub(crate) fn outcome_matches(result: &Result<Processed, KelError>, expected: &s
         "Escrowed:PartiallyDelegated" => matches!(result, Ok(Processed::Escrowed(Escrow::PartiallyDelegated))),
         "Escrowed:OutOfOrder" => matches!(result, Ok(Processed::Escrowed(Escrow::OutOfOrder))),
         "Escrowed:LikelyDuplicitous" => matches!(result, Ok(Processed::Escrowed(Escrow::LikelyDuplicitous))),
+        "Escrowed:Misfit" => matches!(result, Ok(Processed::Escrowed(Escrow::Misfit))),
         "Escrowed:UnverifiedTransferableReceipt" => {
             matches!(result, Ok(Processed::Escrowed(Escrow::UnverifiedTransferableReceipt)))
         }
@@ -302,14 +322,42 @@ pub(crate) fn held(kevery: &Kevery, identifier: &str) -> Result<(Option<String>,
                 ))
             })?,
             delegation,
+            fully_witnessed: None,
         });
     }
     Ok((Some(state), events))
 }
 
+/// Checks the misfits held and returns how many. keripy counts misfits apart and keeps one after
+/// its event is accepted; the port keeps a misfit among the escrowed events until then.
+fn compare_misfits(kevery: &Kevery, expected: &Snapshot, context: &str) -> Result<usize, Box<dyn Error>> {
+    let mut misfits = Vec::new();
+    for (identifier, said, escrowed) in kevery.store().escrowed_for(Escrow::Misfit)? {
+        misfits.push(MisfitSnapshot {
+            identifier,
+            sequence_number: escrowed.sequence_number(),
+            said,
+        });
+    }
+    misfits.sort();
+    let mut waiting = Vec::new();
+    for misfit in &expected.misfits {
+        let prefix = IdentifierPrefix::from_qb64(&misfit.identifier)?;
+        let accepted = kevery
+            .logged(&prefix, misfit.sequence_number)?
+            .is_some_and(|logged| logged.event().said() == Some(misfit.said.as_str()));
+        if !accepted {
+            waiting.push(misfit);
+        }
+    }
+    assert_eq!(misfits.iter().collect::<Vec<_>>(), waiting, "{context}: misfits");
+    Ok(misfits.len())
+}
+
 pub(crate) fn compare(kevery: &Kevery, expected: &Snapshot, context: &str) -> Result<(), Box<dyn Error>> {
+    let misfits = compare_misfits(kevery, expected, context)?;
     assert_eq!(
-        kevery.escrowed_event_count()?,
+        kevery.escrowed_event_count()? - misfits,
         expected.escrowed_events,
         "{context}: escrowed events"
     );
@@ -387,10 +435,15 @@ pub(crate) fn compare(kevery: &Kevery, expected: &Snapshot, context: &str) -> Re
     oobis.sort();
     assert_eq!(oobis, expected.oobis, "{context}: queued OOBIs");
     for identifier in &expected.states {
-        let (state, events) = held(kevery, &identifier.identifier)?;
+        let (state, mut events) = held(kevery, &identifier.identifier)?;
+        let prefix = IdentifierPrefix::from_qb64(&identifier.identifier)?;
+        for (event, recorded) in events.iter_mut().zip(&identifier.events) {
+            if recorded.fully_witnessed.is_some() {
+                event.fully_witnessed = Some(kevery.fully_witnessed(&prefix, event.sequence_number)?);
+            }
+        }
         assert_eq!(state, identifier.state_json, "{context}: key state");
         assert_eq!(events, identifier.events, "{context}: accepted events");
-        let prefix = IdentifierPrefix::from_qb64(&identifier.identifier)?;
         let mut superseded: Vec<String> = kevery
             .superseded(&prefix)?
             .iter()
@@ -411,13 +464,23 @@ pub(crate) fn offer(
     let raw = decode_hex(&step.raw_hex)?;
     assert_eq!(raw, step.raw.as_bytes(), "step {} raw and raw_hex disagree", step.label);
     let message = Message::from_bytes(&raw)?;
-    let result = kevery.process(&message, now);
+    let origin = match step.origin.as_deref() {
+        Some("local") => Origin::Local,
+        None => Origin::Remote,
+        Some(other) => return Err(format!("unknown origin {other}").into()),
+    };
+    let result = kevery.process_from(&message, origin, now);
     kevery.process_escrows(now)?;
     Ok(result)
 }
 
-/// An empty set of logs, applying the scenario's trust policy.
+/// An empty set of logs, applying the scenario's trust policy and owned prefixes.
 pub(crate) fn kevery_for(scenario: &Scenario) -> Result<Kevery, Box<dyn Error>> {
+    let owned = scenario
+        .owned
+        .iter()
+        .map(|prefix| IdentifierPrefix::from_qb64(prefix))
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(match &scenario.trust {
         None => Kevery::new(),
         Some(trust) => Kevery::new().trusting(NoticeTrust::Watchers(
@@ -427,7 +490,8 @@ pub(crate) fn kevery_for(scenario: &Scenario) -> Result<Kevery, Box<dyn Error>> 
                 .map(|watcher| IdentifierPrefix::from_qb64(watcher))
                 .collect::<Result<_, _>>()?,
         )),
-    })
+    }
+    .owning(owned))
 }
 
 /// Replays every scenario from an empty set of logs, checking each step's outcome and what is
