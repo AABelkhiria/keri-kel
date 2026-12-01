@@ -83,13 +83,25 @@ pub(crate) struct Verified {
     pub(crate) delegation: Option<SealSourceCouple>,
 }
 
-/// An event offered for validation: its serialization, everything attached to it, and when it is
-/// first seen if accepted.
+/// Where an offered message came from.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+#[non_exhaustive]
+pub enum Origin {
+    /// Received from elsewhere.
+    #[default]
+    Remote,
+    /// Made by this process, for an identifier it controls or serves.
+    Local,
+}
+
+/// An event offered for validation: its serialization, everything attached to it, where it came
+/// from, and when it is first seen if accepted.
 pub(crate) struct Offer<'a> {
     pub(crate) raw: &'a SerializedEvent,
     pub(crate) signatures: &'a [IndexedSignature],
     pub(crate) witness_signatures: &'a [IndexedSignature],
     pub(crate) source: Option<SealSourceCouple>,
+    pub(crate) origin: Origin,
     pub(crate) first_seen_at: Timestamp,
 }
 
@@ -102,8 +114,36 @@ impl<'a> Offer<'a> {
             witness_signatures: attachments.witness_signatures(),
             // keripy's parser takes the last seal source couple when there are several.
             source: attachments.seal_source_couples().last().copied(),
+            origin: Origin::Remote,
             first_seen_at,
         }
+    }
+}
+
+/// Where an offer came from and which identifiers this process controls: what keripy's
+/// `locallyOwned`, `locallyWitnessed` and `locallyDelegated` answer from.
+#[derive(Clone, Copy)]
+struct Locality<'a> {
+    origin: Origin,
+    owned: &'a [IdentifierPrefix],
+}
+
+impl Locality<'_> {
+    /// Whether the identifier, or one of the witnesses its event puts in force, is controlled
+    /// here. Such an event waits for neither its witnesses nor its delegator.
+    fn holds(&self, identifier: &IdentifierPrefix, witnesses: &[IdentifierPrefix]) -> bool {
+        self.owned.contains(identifier) || witnesses.iter().any(|witness| self.owned.contains(witness))
+    }
+
+    /// Whether an event that only this process may introduce arrived from elsewhere.
+    fn misfit(
+        &self,
+        identifier: &IdentifierPrefix,
+        witnesses: &[IdentifierPrefix],
+        delegator: Option<&IdentifierPrefix>,
+    ) -> bool {
+        self.origin == Origin::Remote
+            && (self.holds(identifier, witnesses) || delegator.is_some_and(|delegator| self.owned.contains(delegator)))
     }
 }
 
@@ -157,7 +197,7 @@ impl Kever {
     /// for more signatures could help, [`KelError::NotFullySigned`] or
     /// [`KelError::NotFullyWitnessed`].
     pub fn incept(message: &Message, first_seen_at: Timestamp) -> Result<Self, KelError> {
-        Self::incept_offered(&Offer::of(message, first_seen_at), &NoDelegators).map(|(kever, _)| kever)
+        Self::incept_offered(&Offer::of(message, first_seen_at), &NoDelegators, &[]).map(|(kever, _)| kever)
     }
 
     /// [`Self::incept`] over an event and its attachments held apart, with delegators to consult,
@@ -165,7 +205,12 @@ impl Kever {
     pub(crate) fn incept_offered(
         offer: &Offer<'_>,
         delegations: &dyn Delegations,
+        owned: &[IdentifierPrefix],
     ) -> Result<(Self, Verified), KelError> {
+        let locality = Locality {
+            origin: offer.origin,
+            owned,
+        };
         let raw = offer.raw;
         let event = KeyEventFields::read(raw)?;
         if !event.is_inception() {
@@ -197,21 +242,25 @@ impl Kever {
         if indices.is_empty() {
             return Err(KelError::NoVerifiedSignatures);
         }
+        if locality.misfit(event.identifier(), event.witnesses(), event.delegator()) {
+            return Err(KelError::MisfitSource);
+        }
         if !signing_threshold
             .is_satisfied_by(&indices)
             .map_err(KelError::threshold)?
         {
             return Err(KelError::NotFullySigned);
         }
+        let held = locality.holds(event.identifier(), event.witnesses());
         let witness_signatures = check_witnessed(
             raw,
             offer.witness_signatures,
             event.witnesses(),
-            event.witness_threshold(),
+            if held { 0 } else { event.witness_threshold() },
         )?;
         let delegation = match event.delegator() {
-            Some(delegator) => Some(delegations.approve(delegator, &event, offer.source)?),
-            None => None,
+            Some(delegator) if !held => Some(delegations.approve(delegator, &event, offer.source)?),
+            _ => None,
         };
 
         let kever = Self {
@@ -266,7 +315,7 @@ impl Kever {
     /// [`KelError::NotFullySigned`], [`KelError::PriorNextNotSatisfied`] or
     /// [`KelError::NotFullyWitnessed`].
     pub fn update(&mut self, message: &Message, first_seen_at: Timestamp) -> Result<(), KelError> {
-        self.update_offered(&Offer::of(message, first_seen_at), &NoDelegators)
+        self.update_offered(&Offer::of(message, first_seen_at), &NoDelegators, &[])
             .map(|_| ())
     }
 
@@ -276,7 +325,12 @@ impl Kever {
         &mut self,
         offer: &Offer<'_>,
         delegations: &dyn Delegations,
+        owned: &[IdentifierPrefix],
     ) -> Result<Verified, KelError> {
+        let locality = Locality {
+            origin: offer.origin,
+            owned,
+        };
         let event = KeyEventFields::read(offer.raw)?;
         if !self.is_transferable() {
             return Err(KelError::NotTransferable);
@@ -286,8 +340,8 @@ impl Kever {
         }
         match event.kind() {
             EventKind::Rotation if self.delegator.is_some() => Err(KelError::UndelegatedRotation),
-            EventKind::Rotation | EventKind::DelegatedRotation => self.rotate(offer, &event, delegations),
-            EventKind::Interaction => self.interact(offer, &event),
+            EventKind::Rotation | EventKind::DelegatedRotation => self.rotate(offer, &event, delegations, locality),
+            EventKind::Interaction => self.interact(offer, &event, locality),
             other => Err(KelError::UnsupportedKind { kind: other.as_str() }),
         }
     }
@@ -297,6 +351,7 @@ impl Kever {
         offer: &Offer<'_>,
         event: &KeyEventFields,
         delegations: &dyn Delegations,
+        locality: Locality<'_>,
     ) -> Result<Verified, KelError> {
         let raw = offer.raw;
         let rotation = self.validate_rotation(event)?;
@@ -304,6 +359,14 @@ impl Kever {
         let (indices, signatures) = verified(offer.signatures, event.keys(), raw.raw());
         if indices.is_empty() {
             return Err(KelError::NoVerifiedSignatures);
+        }
+        // keripy looks at the delegator of a delegated rotation only.
+        let delegator = match event.kind() {
+            EventKind::DelegatedRotation => self.delegator.as_ref(),
+            _ => None,
+        };
+        if locality.misfit(&self.identifier, &rotation.witnesses, delegator) {
+            return Err(KelError::MisfitSource);
         }
         if !rotation
             .signing_threshold
@@ -320,17 +383,18 @@ impl Kever {
         {
             return Err(KelError::PriorNextNotSatisfied);
         }
+        let held = locality.holds(&self.identifier, &rotation.witnesses);
         let witness_signatures = check_witnessed(
             raw,
             offer.witness_signatures,
             &rotation.witnesses,
-            rotation.witness_threshold,
+            if held { 0 } else { rotation.witness_threshold },
         )?;
         // keripy validates a delegation only for an identifier with a delegator, so a delegated
         // rotation of an undelegated identifier is accepted as an ordinary one.
         let delegation = match &self.delegator {
-            Some(delegator) => Some(delegations.approve(delegator, event, offer.source)?),
-            None => None,
+            Some(delegator) if !held => Some(delegations.approve(delegator, event, offer.source)?),
+            _ => None,
         };
 
         self.sequence_number = event.sequence_number();
@@ -446,7 +510,12 @@ impl Kever {
         })
     }
 
-    fn interact(&mut self, offer: &Offer<'_>, event: &KeyEventFields) -> Result<Verified, KelError> {
+    fn interact(
+        &mut self,
+        offer: &Offer<'_>,
+        event: &KeyEventFields,
+        locality: Locality<'_>,
+    ) -> Result<Verified, KelError> {
         let raw = offer.raw;
         if self.establishment_only {
             return Err(KelError::EstablishmentOnly);
@@ -474,6 +543,9 @@ impl Kever {
         if indices.is_empty() {
             return Err(KelError::NoVerifiedSignatures);
         }
+        if locality.misfit(&self.identifier, &self.witnesses, None) {
+            return Err(KelError::MisfitSource);
+        }
         if !self
             .signing_threshold
             .is_satisfied_by(&indices)
@@ -481,8 +553,13 @@ impl Kever {
         {
             return Err(KelError::NotFullySigned);
         }
-        let witness_signatures =
-            check_witnessed(raw, offer.witness_signatures, &self.witnesses, self.witness_threshold)?;
+        let held = locality.holds(&self.identifier, &self.witnesses);
+        let witness_signatures = check_witnessed(
+            raw,
+            offer.witness_signatures,
+            &self.witnesses,
+            if held { 0 } else { self.witness_threshold },
+        )?;
 
         self.sequence_number = event.sequence_number();
         self.prior = event.prior();

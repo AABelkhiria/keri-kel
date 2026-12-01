@@ -58,7 +58,7 @@ pub use codec::Record;
 pub use endpoint::{EndRoleRecord, LocationRecord};
 pub use error::{Escrow, KelError};
 pub use event::{EventSeal, KeyEventFields};
-pub use kever::Kever;
+pub use kever::{Kever, Origin};
 pub use kevery::{EscrowedEvent, Kevery, LoggedEvent, Processed, ValidatorReceipt, WaitingReceipt, WaitingSignature};
 pub use notice::{KeyStateNotice, NoticeTrust};
 pub use observation::ObservationRecord;
