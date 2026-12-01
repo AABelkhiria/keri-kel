@@ -406,6 +406,7 @@ dependencies = [
 name = "keri-kel-fuzz"
 version = "0.0.0"
 dependencies = [
+ "keri-cesr",
  "keri-kel",
  "keri-protocol",
  "libfuzzer-sys",

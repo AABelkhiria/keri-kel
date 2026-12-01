@@ -1,7 +1,9 @@
 #![no_main]
 #![forbid(unsafe_code)]
 
-use keri_kel::{Escrow, EscrowStore, KelError, Kevery, KeyEventFields, Origin};
+use keri_cesr::sequence::SequenceNumber;
+use keri_kel::{Escrow, EscrowLifetimes, EscrowStore, KelError, Kevery, KeyEventFields, Origin};
+use keri_protocol::attachment::SealSourceCouple;
 use keri_protocol::event::timestamp::Timestamp;
 use keri_protocol::stream::parse_stream;
 use libfuzzer_sys::fuzz_target;
@@ -57,18 +59,44 @@ fuzz_target!(|data: &[u8]| {
             panic!("the memory store failed");
         }
         held(kevery.process_escrows(&now));
+        held(kevery.process_escrow_delegables(&now));
     }
     if !owning {
-        let misfits = kevery.store().escrowed_for(Escrow::Misfit);
-        assert!(
-            misfits.is_ok_and(|misfits| misfits.is_empty()),
-            "a misfit with nothing owned"
-        );
+        for reason in [Escrow::Misfit, Escrow::Delegable] {
+            let entries = kevery.store().escrowed_for(reason);
+            assert!(
+                entries.is_ok_and(|entries| entries.is_empty()),
+                "a misfit or an event waiting for approval with nothing owned"
+            );
+        }
     }
+    // Every event waiting for approval is approved with each event of its delegator's log.
+    let waiting = kevery.store().escrowed_for(Escrow::Delegable).unwrap_or_default();
+    for (_, _, escrowed) in waiting {
+        let Ok(event) = KeyEventFields::read(escrowed.event()) else {
+            continue;
+        };
+        let Some(delegator) = event.delegator() else {
+            continue;
+        };
+        for sequence_number in 0..4 {
+            let Some(anchoring) = held(kevery.logged(delegator, sequence_number)) else {
+                continue;
+            };
+            if let Ok(anchoring) = KeyEventFields::read(anchoring.event()) {
+                let source = SealSourceCouple::new(SequenceNumber::new(sequence_number), anchoring.said());
+                held(kevery.approve_delegation(event.identifier(), event.sequence_number(), &event.said(), source));
+                held(kevery.process_escrow_delegables(&now));
+            }
+        }
+    }
+    // Nothing is older than its lifetime: the clock never moved.
+    assert_eq!(held(kevery.expire_escrows_after(&now, &EscrowLifetimes::keripy())), 0);
     // An event freed late in a pass is retried in the next one, so let the escrows settle.
     for _ in 0..=messages.len() {
         let before = held(kevery.escrowed_event_count());
-        if held(kevery.process_escrows(&now)) == 0 && held(kevery.escrowed_event_count()) == before {
+        let accepted = held(kevery.process_escrows(&now)) + held(kevery.process_escrow_delegables(&now));
+        if accepted == 0 && held(kevery.escrowed_event_count()) == before {
             break;
         }
     }
