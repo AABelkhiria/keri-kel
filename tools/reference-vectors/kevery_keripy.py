@@ -46,6 +46,7 @@ OUTCOMES = {
     kering.UnverifiedTransferableReceiptError: "UnverifiedTransferableReceipt",
     kering.QueryNotFoundError: "QueryNotFound",
     kering.MisfitEventSourceError: "Misfit",
+    kering.MissingDelegableApprovalError: "Delegable",
 }
 
 
@@ -182,8 +183,7 @@ class Scenario:
         answered = answers(self.kevery)
         if answered:
             step["keripy"]["answers"] = answered
-        self.kevery.processEscrows()
-        self.revery.processEscrowReply()
+        self.process()
         step["after"] = self.snapshot()
         answered = answers(self.kevery)
         if answered:
@@ -191,6 +191,10 @@ class Scenario:
             step["after"]["answered"] = answered
         self.steps.append(step)
         return self
+
+    def process(self):
+        self.kevery.processEscrows()
+        self.revery.processEscrowReply()
 
     def snapshot(self):
         states = []
