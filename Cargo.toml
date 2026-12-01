@@ -26,6 +26,10 @@ proptest = { version = "1.11.0", default-features = false, features = ["std"] }
 name = "kever"
 harness = false
 
+[[bench]]
+name = "kevery"
+harness = false
+
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
