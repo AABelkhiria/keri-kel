@@ -69,9 +69,18 @@
 //! aside and never accepted. A misfit is dropped once its event is accepted locally, where keripy
 //! keeps it for good. With nothing owned, origin changes nothing.
 //!
-//! Escrowed items keep the time they were first escrowed. keripy drops out-of-order events after
-//! twenty minutes and everything else after an hour; [`Kevery::expire_escrows`] drops everything
-//! escrowed before a cutoff the caller chooses, since this crate reads no clock.
+//! A delegated event offered locally whose delegator is controlled here, naming no delegating
+//! event, is not accepted on finding a seal of it in the delegator's log: it waits, keripy's
+//! delegables escrow, until the delegator approves it with [`Kevery::approve_delegation`], and
+//! [`Kevery::process_escrow_delegables`] then offers it again naming the approved event. keripy
+//! keeps an approval whether or not it holds the event; here one is kept with a held event only.
+//!
+//! Escrowed items keep the time they were first escrowed. keripy drops each when its escrow's
+//! lifetime has passed: twenty minutes for out-of-order events and events waiting for approval,
+//! five minutes for queries, an hour for the rest, never for misfits.
+//! [`Kevery::expire_escrows_after`] does so for the time and [`EscrowLifetimes`] the caller gives,
+//! and [`Kevery::expire_escrows`] drops everything escrowed before one cutoff, since this crate
+//! reads no clock.
 
 use keri_cesr::crypto::signature::IndexedSignature;
 use keri_cesr::crypto::verifier::VerificationKey;

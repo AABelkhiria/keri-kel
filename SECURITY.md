@@ -37,6 +37,8 @@ What it defends:
 - An event skips its witnesses and delegator only for an identifier the caller declared its own,
   and only when the caller offers it as locally made; the same event from elsewhere is kept aside
   and never accepted. With nothing declared, nothing is skipped.
+- An approval only names where to look: the delegated event is still accepted only once the
+  delegator's log holds the named event and it anchors a seal of the delegated one.
 - A rotation may supersede accepted events only under keripy's recovery rules, as keripy applies
   them, and the events it supersedes are kept, not discarded.
 - Any other event that contradicts an accepted one is kept aside as likely duplicitous and never
