@@ -33,6 +33,12 @@ escrows what cannot be decided yet, keeps replies (key state notices, end roles,
 watcher registrations), answers queries and adjudicates watchers' reports. One keripy defect is not
 followed: an older key state notice never replaces a newer one.
 
+A `Kevery` validates strictly by default, as a watcher does. Told which identifiers its process
+controls (`Kevery::owning`), it accepts their events from local offers (`Kevery::process_from`)
+once they are fully signed, before their witnesses receipt them, as keripy does for an agent's own
+identifiers; `Kevery::fully_witnessed` says when the receipts have arrived. The same events
+arriving from elsewhere are kept aside as misfits.
+
 Nothing here reads a clock or a network: the first-seen time is an argument. A `Kevery` keeps its
 state in a `MemoryStore` by default, or through `Kevery::with_store` in any type implementing the
 `KelStore`, `EscrowStore`, `ReceiptStore` and `ReplyStore` traits.

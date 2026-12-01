@@ -3,6 +3,26 @@
 > Following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 > and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-12-01
+
+### Added
+
+- Owned identifiers: `Kevery::owning` and `Kevery::own` name the identifiers a process controls,
+  and `Kevery::process_from` takes a message's `Origin`. An owned or locally witnessed event
+  offered locally is accepted once fully signed, without waiting for witnesses or a delegator, and
+  the same event from elsewhere is escrowed as `Escrow::Misfit` and never accepted, verified
+  against keripy's `Kevery` and `SignifyHab`.
+- `Kevery::fully_witnessed`: whether an accepted event holds witness signatures to the current
+  witness threshold.
+- `KelError::MisfitSource` and `EscrowedEvent::origin`.
+
+### Changed
+
+- A witness signature received before its event is added to the event once it is accepted by any
+  route, not only through the partially witnessed escrow.
+- An event accepted while an earlier offer of it waits in escrow keeps that offer's signatures
+  where they verify.
+
 ## [0.1.0] - 2026-10-30
 
 ### Added

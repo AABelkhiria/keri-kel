@@ -60,6 +60,15 @@
 //! counts toward the witness threshold. It is stored as the witness signature it is here, as
 //! keripy's `processReceipt` does for the same couple arriving in a receipt message.
 //!
+//! A `Kevery` may be told which identifiers its process controls ([`Kevery::owning`],
+//! [`Kevery::own`]), keripy's `prefixes`, and each message says where it came from
+//! ([`Kevery::process_from`]). An event of an owned identifier, or one a witness among them
+//! receipts, offered locally is accepted once fully signed, without waiting for witnesses or a
+//! delegator; [`Kevery::fully_witnessed`] says when its receipts have arrived. The same event from
+//! elsewhere, or a delegated event from elsewhere naming an owned delegator, is a misfit: kept
+//! aside and never accepted. A misfit is dropped once its event is accepted locally, where keripy
+//! keeps it for good. With nothing owned, origin changes nothing.
+//!
 //! Escrowed items keep the time they were first escrowed. keripy drops out-of-order events after
 //! twenty minutes and everything else after an hour; [`Kevery::expire_escrows`] drops everything
 //! escrowed before a cutoff the caller chooses, since this crate reads no clock.
