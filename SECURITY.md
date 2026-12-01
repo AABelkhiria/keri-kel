@@ -28,6 +28,8 @@ What it defends:
   own bytes, so the fields read are the fields signed.
 - Signatures are verified against the keys in force at the event, never against keys the event
   names for itself, except for the inception that establishes them.
+- A key or witness counts once toward a threshold, however many encodings of its signature are
+  offered.
 - A rotation must reveal keys whose digests the prior establishment event committed to, to that
   event's next-key threshold, so a stolen current key cannot rotate the identifier.
 - A refused event leaves the state exactly as it was.
