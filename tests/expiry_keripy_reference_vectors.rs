@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use keri_kel::{EscrowLifetimes, Kevery, Processed};
 use keri_protocol::event::timestamp::Timestamp;
 use keri_protocol::stream::Message;
+use proptest::{prelude::*, test_runner::TestCaseError};
 use serde::Deserialize;
 
 use support::{REFERENCE_SHA, Scenario, decode_hex, replay};
@@ -93,4 +94,35 @@ fn a_lifetime_can_be_lifted() -> TestResult {
     assert_eq!(kevery.expire_escrows_after(&later, &EscrowLifetimes::keripy())?, 1);
     assert_eq!(kevery.escrowed_event_count()?, 0);
     Ok(())
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(128))]
+
+    /// An entry is dropped exactly when it has waited longer than its escrow's lifetime.
+    #[test]
+    fn an_entry_outlives_its_lifetime_by_no_second(age in 0_u64..86_400, lifetime in 0_u64..86_400) {
+        let fixture = fixture().map_err(|error| TestCaseError::fail(error.to_string()))?;
+        let dropped = (|| -> TestResult<usize> {
+            let now = Timestamp::parse(&fixture.now)?;
+            let later = Timestamp::parse(&format!(
+                "2021-01-01T{:02}:{:02}:{:02}.000000+00:00",
+                age / 3600,
+                age % 3600 / 60,
+                age % 60
+            ))?;
+            let step = fixture
+                .scenarios
+                .first()
+                .and_then(|scenario| scenario.steps.first())
+                .ok_or("no step")?;
+            let mut kevery = Kevery::new();
+            kevery.process(&Message::from_bytes(&decode_hex(&step.raw_hex)?)?, &now)?;
+            let mut lifetimes = EscrowLifetimes::keripy();
+            lifetimes.out_of_order = Some(lifetime);
+            Ok(kevery.expire_escrows_after(&later, &lifetimes)?)
+        })()
+        .map_err(|error| TestCaseError::fail(error.to_string()))?;
+        prop_assert_eq!(dropped, usize::from(age > lifetime));
+    }
 }

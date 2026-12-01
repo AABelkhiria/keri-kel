@@ -10,6 +10,7 @@ use keri_protocol::event::timestamp::Timestamp;
 use keri_protocol::prefix::IdentifierPrefix;
 use keri_protocol::said::Said;
 use keri_protocol::stream::Message;
+use proptest::{prelude::*, test_runner::TestCaseError};
 use serde::Deserialize;
 
 use support::{REFERENCE_SHA, Scenario, decode_hex, kevery_for, replay};
@@ -108,4 +109,51 @@ fn an_unapproved_event_only_waits() -> TestResult {
     assert_eq!(kevery.process(&message, &now)?, Processed::Escrowed(Escrow::Misfit));
     assert_eq!(kevery.store().escrowed_for(Escrow::Delegable)?.len(), 1);
     Ok(())
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    /// In whatever order the delegate's inception, the delegator's anchoring event and the
+    /// approval come, the inception is accepted exactly when the approval found it waiting.
+    #[test]
+    fn approval_decides_whatever_the_order(order in Just(vec![1_usize, 2, 3]).prop_shuffle()) {
+        let fixture = fixture().map_err(|error| TestCaseError::fail(error.to_string()))?;
+        let outcome = (|| -> TestResult<(bool, bool)> {
+            let now = Timestamp::parse(&fixture.now)?;
+            let scenario = fixture.scenarios.first().ok_or("no scenario")?;
+            let mut kevery = kevery_for(scenario)?;
+            let delegator = scenario.steps.first().ok_or("no delegator inception")?;
+            kevery.process_from(&Message::from_bytes(&decode_hex(&delegator.raw_hex)?)?, Origin::Local, &now)?;
+            let mut found = false;
+            for position in &order {
+                let step = scenario.steps.get(*position).ok_or("no step")?;
+                if let Some(approval) = &step.approve {
+                    found = kevery.approve_delegation(
+                        &IdentifierPrefix::from_qb64(&approval.identifier)?,
+                        approval.sequence_number,
+                        &Said::from_qb64(&approval.said)?,
+                        SealSourceCouple::new(
+                            SequenceNumber::new(approval.source.sequence_number),
+                            Said::from_qb64(&approval.source.said)?,
+                        ),
+                    )?;
+                } else {
+                    kevery.process_from(&Message::from_bytes(&decode_hex(&step.raw_hex)?)?, Origin::Local, &now)?;
+                }
+                for _ in 0..3 {
+                    kevery.process_escrows(&now)?;
+                    kevery.process_escrow_delegables(&now)?;
+                }
+            }
+            let delegate = scenario.steps.get(3).and_then(|step| step.approve.as_ref()).ok_or("no approval")?;
+            let accepted = kevery.kever(&IdentifierPrefix::from_qb64(&delegate.identifier)?)?.is_some();
+            Ok((found, accepted))
+        })()
+        .map_err(|error| TestCaseError::fail(error.to_string()))?;
+        prop_assert_eq!(outcome.0, outcome.1);
+        let offered = order.iter().position(|step| *step == 1);
+        let approved = order.iter().position(|step| *step == 3);
+        prop_assert_eq!(outcome.1, offered < approved);
+    }
 }
