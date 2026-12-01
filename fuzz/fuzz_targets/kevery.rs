@@ -18,8 +18,8 @@ fuzz_target!(|data: &[u8]| {
     // Any stream of events and receipts, in any order, from either origin, with some identifiers
     // owned: nothing panics, every accepted log can write its state, every accepted delegated
     // inception holds the delegating event that approved it unless something is owned, nothing is
-    // a misfit when nothing is owned, and processing escrows twice in a row changes nothing the
-    // second time.
+    // a misfit when nothing is owned, and once the escrows have settled another pass changes
+    // nothing.
     let Some((&choice, data)) = data.split_first() else {
         return;
     };
@@ -65,12 +65,19 @@ fuzz_target!(|data: &[u8]| {
             "a misfit with nothing owned"
         );
     }
+    // An event freed late in a pass is retried in the next one, so let the escrows settle.
+    for _ in 0..=messages.len() {
+        let before = held(kevery.escrowed_event_count());
+        if held(kevery.process_escrows(&now)) == 0 && held(kevery.escrowed_event_count()) == before {
+            break;
+        }
+    }
     let escrowed = held(kevery.escrowed_event_count());
     let waiting = held(kevery.waiting_receipt_count());
     assert_eq!(
         held(kevery.process_escrows(&now)),
         0,
-        "a second escrow pass accepted something"
+        "a pass over settled escrows accepted something"
     );
     assert_eq!(held(kevery.escrowed_event_count()), escrowed);
     assert!(held(kevery.waiting_receipt_count()) <= waiting);
