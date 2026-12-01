@@ -45,6 +45,7 @@ OUTCOMES = {
     kering.LikelyDuplicitousError: "LikelyDuplicitous",
     kering.UnverifiedTransferableReceiptError: "UnverifiedTransferableReceipt",
     kering.QueryNotFoundError: "QueryNotFound",
+    kering.MisfitEventSourceError: "Misfit",
 }
 
 
@@ -75,14 +76,17 @@ def digest(key):
 class Scenario:
     """Offers keripy's `Kevery` one message at a time and snapshots what it holds after each."""
 
-    def __init__(self, name, note, identifiers, *, lax=True, watchers=()):
+    def __init__(self, name, note, identifiers, *, lax=True, watchers=(), owned=()):
         """`lax=False` applies keripy's trust policy to key state notices, trusting the `watchers`
-        a local identifier configures, as keripy's controllers do."""
+        a local identifier configures, as keripy's controllers do. `owned` are the prefixes keripy
+        takes for its own."""
         self.name = name
         self.note = note
         self.identifiers = identifiers
         self.trust = None if lax else {"watchers": list(watchers)}
+        self.owned = list(owned)
         self.db = basing.Baser(name=name, temp=True, reopen=True)
+        self.db.prefixes.update(self.owned)
         if watchers:
             self.db.habs.put(keys=("local",), val=basing.HabitatRecord(hid="local", watchers=list(watchers)))
         self.revery = routing.Revery(db=self.db, lax=lax)
@@ -90,8 +94,9 @@ class Scenario:
         self.kevery.registerReplyRoutes(router=self.revery.rtr)
         self.steps = []
 
-    def event(self, label, serder, expect, *, sigers=(), wigers=(), cigars=(), source=None, trqs=()):
-        """`trqs` are validator receipt quadruples `(receiptor, sn, said, siger)` attached to the event."""
+    def event(self, label, serder, expect, *, sigers=(), wigers=(), cigars=(), source=None, trqs=(), local=False):
+        """`trqs` are validator receipt quadruples `(receiptor, sn, said, siger)` attached to the event.
+        `local` offers the event as one this process made."""
         raw = bytes(eventing.messagize(serder, sigers=list(sigers) or None, wigers=list(wigers) or None,
                                        cigars=list(cigars) or None))
         quadruples = [(Prefixer(qb64=pre), Seqner(sn=sn), Saider(qb64=said), siger) for pre, sn, said, siger in trqs]
@@ -109,7 +114,7 @@ class Scenario:
 
         def run():
             self.kevery.processEvent(serder=serder, sigers=list(sigers), wigers=list(wigers),
-                                     delseqner=seqner, delsaider=saider)
+                                     delseqner=seqner, delsaider=saider, local=local)
             # keripy's parser processes attached receipts only once the event is accepted; what
             # they raise does not change what became of the event, so it is recorded apart.
             try:
@@ -120,7 +125,7 @@ class Scenario:
             except Exception as error:  # noqa: BLE001 - the error class is the datum being recorded
                 return {"raised": type(error).__name__, "message": str(error)[:240]}
             return None
-        return self._offer(label, raw, expect, run)
+        return self._offer(label, raw, expect, run, local=local)
 
     def receipt(self, label, receipt, expect, *, wigers=(), cigars=(), group=None):
         """`group` is a validator's signature group `(receiptor, sn, said, sigers)`."""
@@ -159,8 +164,10 @@ class Scenario:
             args = dict(serder=serder, source=Prefixer(qb64=requester), sigers=[siger])
         return self._offer(label, raw, expect, lambda: self.kevery.processQuery(**args))
 
-    def _offer(self, label, raw, expect, run):
+    def _offer(self, label, raw, expect, run, local=False):
         step = {"label": label, "raw": raw.decode(), "raw_hex": raw.hex(), "rust_outcome": expect}
+        if local:
+            step["origin"] = "local"
         answers(self.kevery)
         try:
             attachments = run()
@@ -209,6 +216,9 @@ class Scenario:
                 if validators:
                     # Validator receipts: receiptor, its establishment event's number and SAID, signature.
                     event["validator_receipts"] = validators
+                if self.owned:
+                    # keripy's `fullyWitnessed`, against the witness threshold now in force.
+                    event["fully_witnessed"] = len(self.db.getWigs(key)) >= kever.toader.num
                 source = self.db.getAes(key)
                 if source is not None:
                     # The delegating event's sequence number and SAID, stored with a delegated event.
@@ -234,6 +244,11 @@ class Scenario:
         waiting = sum(1 for _ in self.db.uwes.getItemIter()) + sum(1 for _ in self.db.getUreItemIter(key=b""))
         waiting += sum(1 for _ in self.db.getVreItemIter(key=b""))
         snapshot = {"states": states, "escrowed_events": len(escrowed), "waiting_receipts": waiting}
+        # Events keripy set aside as misfits; it never removes one, even once the event is accepted.
+        misfits = sorted({(pre, int(snh, 16), said) for (pre, snh), said in self.db.misfits.getItemIter()})
+        if misfits:
+            snapshot["misfits"] = [{"identifier": pre, "sequence_number": sn, "said": said}
+                                   for pre, sn, said in misfits]
         # Key state notices keripy accepted: per reported identifier and reporting source, the state.
         notices = []
         for (pre, source), saider in self.db.knas.getItemIter():
@@ -275,6 +290,8 @@ class Scenario:
         if self.trust is not None:
             # keripy's strict trust policy, and the watchers a local identifier configures.
             record["trust"] = self.trust
+        if self.owned:
+            record["owned"] = self.owned
         return record
 
 
