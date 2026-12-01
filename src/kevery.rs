@@ -270,9 +270,16 @@ pub struct EscrowedEvent {
     pub(crate) source: Option<SealSourceCouple>,
     pub(crate) since: Timestamp,
     pub(crate) origin: Origin,
+    pub(crate) approval: Option<SealSourceCouple>,
 }
 
 impl EscrowedEvent {
+    /// Returns the delegating event its delegator, controlled here, approved it with.
+    #[must_use]
+    pub const fn approval(&self) -> Option<&SealSourceCouple> {
+        self.approval.as_ref()
+    }
+
     /// Returns where the event came from; local once any offer of it was.
     #[must_use]
     pub const fn origin(&self) -> Origin {
@@ -750,6 +757,7 @@ impl<S: Store> Kevery<S> {
             source: None,
             since: offer.first_seen_at.clone(),
             origin: offer.origin,
+            approval: None,
         });
         if offer.origin == Origin::Local {
             // What a copy from elsewhere named as the delegating event does not bind a local offer.
@@ -1044,6 +1052,81 @@ impl<S: Store> Kevery<S> {
         Ok(accepted)
     }
 
+    /// Offers every approved event waiting for a delegator controlled here again, keripy's
+    /// `processEscrowDelegables`, which an agent runs after [`Self::process_escrows`]. An approval
+    /// naming an event that does not anchor the delegated one moves it to the partially delegated
+    /// escrow. Returns how many events were accepted.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KelError::Store`] when the store fails.
+    pub fn process_escrow_delegables(&mut self, now: &Timestamp) -> Result<usize, KelError> {
+        self.retry(Escrow::Delegable, now)
+    }
+
+    /// Records that the delegator approved a delegated event with `source`, its own event
+    /// anchoring a seal of it, as keripy's delegators do with `setAes`. An event waiting in an
+    /// escrow keeps the approval for [`Self::process_escrow_delegables`]; an accepted event that
+    /// holds no delegating event yet takes `source` as its own when the delegator's log anchors it
+    /// there. Returns whether either was found.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KelError::Prefix`] or [`KelError::Said`] for a value that cannot be written as
+    /// qb64, and [`KelError::Store`] when the store fails.
+    pub fn approve_delegation(
+        &mut self,
+        identifier: &IdentifierPrefix,
+        sequence_number: u128,
+        said: &Said,
+        source: SealSourceCouple,
+    ) -> Result<bool, KelError> {
+        let identifier = qb64(identifier)?;
+        let said = said.qb64().map_err(KelError::said)?;
+        if let Some(mut escrowed) = self.store.escrowed(&identifier, &said).map_err(KelError::store)? {
+            escrowed.approval = Some(source);
+            self.store
+                .put_escrowed(&identifier, &said, escrowed)
+                .map_err(KelError::store)?;
+            return Ok(true);
+        }
+        let Some(mut logged) = self
+            .store
+            .event(&identifier, sequence_number)
+            .map_err(KelError::store)?
+            .filter(|logged| logged.event.said() == Some(said.as_str()) && logged.delegation.is_none())
+        else {
+            return Ok(false);
+        };
+        let Ok(event) = KeyEventFields::read(&logged.event) else {
+            return Ok(false);
+        };
+        let delegator = match self.store.kever(&identifier).map_err(KelError::store)? {
+            Some(kever) => kever.delegator().cloned(),
+            None => None,
+        };
+        let delegated = matches!(
+            event.kind(),
+            EventKind::DelegatedInception | EventKind::DelegatedRotation
+        );
+        let Some(delegator) = delegator.filter(|_| delegated) else {
+            return Ok(false);
+        };
+        let anchoring = self
+            .store
+            .event(&qb64(&delegator)?, source.sequence_number().value())
+            .map_err(KelError::store)?
+            .filter(|anchoring| anchoring.event_seals.iter().any(|seal| seal.names(&event)));
+        let Some(anchoring) = anchoring else {
+            return Ok(false);
+        };
+        logged.delegation = Some(couple(source.sequence_number().value(), &anchoring)?);
+        self.store
+            .update_event(&identifier, sequence_number, logged)
+            .map_err(KelError::store)?;
+        Ok(true)
+    }
+
     /// Offers every event in one escrow again, by identifier, sequence number and arrival, as
     /// keripy's escrow processor for it does, and returns how many were accepted.
     fn retry(&mut self, reason: Escrow, now: &Timestamp) -> Result<usize, KelError> {
@@ -1072,6 +1155,12 @@ impl<S: Store> Kevery<S> {
             // likely-duplicitous one with its controller signatures alone; only the partial escrows
             // look through a delegator's whole log.
             let (witness_signatures, source, eager) = match reason {
+                // keripy offers an event waiting for approval again only once it is approved,
+                // naming the delegating event the approval recorded.
+                Escrow::Delegable => match escrowed.approval {
+                    Some(approval) => (escrowed.witness_signatures.as_slice(), Some(approval), false),
+                    None => continue,
+                },
                 Escrow::OutOfOrder => (escrowed.witness_signatures.as_slice(), None, false),
                 Escrow::LikelyDuplicitous => (&[][..], None, false),
                 _ => (escrowed.witness_signatures.as_slice(), escrowed.source, true),

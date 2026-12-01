@@ -145,6 +145,19 @@ impl Locality<'_> {
         self.origin == Origin::Remote
             && (self.holds(identifier, witnesses) || delegator.is_some_and(|delegator| self.owned.contains(delegator)))
     }
+
+    /// Whether a delegated event naming no delegating event must wait for its delegator, which
+    /// this process controls, to approve it.
+    fn awaits_approval(
+        &self,
+        identifier: &IdentifierPrefix,
+        delegator: Option<&IdentifierPrefix>,
+        source: Option<&SealSourceCouple>,
+    ) -> bool {
+        source.is_none()
+            && !self.owned.contains(identifier)
+            && delegator.is_some_and(|delegator| self.owned.contains(delegator))
+    }
 }
 
 /// Where a delegated event's approval is looked up: the delegator's log, which a `Kever` does not
@@ -258,6 +271,9 @@ impl Kever {
             event.witnesses(),
             if held { 0 } else { event.witness_threshold() },
         )?;
+        if locality.awaits_approval(event.identifier(), event.delegator(), offer.source.as_ref()) {
+            return Err(KelError::DelegationNotApproved);
+        }
         let delegation = match event.delegator() {
             Some(delegator) if !held => Some(delegations.approve(delegator, &event, offer.source)?),
             _ => None,
@@ -396,6 +412,9 @@ impl Kever {
             &rotation.witnesses,
             if held { 0 } else { rotation.witness_threshold },
         )?;
+        if locality.awaits_approval(&self.identifier, delegator, offer.source.as_ref()) {
+            return Err(KelError::DelegationNotApproved);
+        }
         // keripy validates a delegation only for an identifier with a delegator, so a delegated
         // rotation of an undelegated identifier is accepted as an ordinary one.
         let delegation = match &self.delegator {

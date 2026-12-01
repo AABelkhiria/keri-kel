@@ -421,6 +421,7 @@ fn escrow_name(escrow: Escrow) -> &'static str {
         Escrow::OutOfOrder => "out_of_order",
         Escrow::LikelyDuplicitous => "likely_duplicitous",
         Escrow::Misfit => "misfit",
+        Escrow::Delegable => "delegable",
     }
 }
 
@@ -436,6 +437,7 @@ fn escrow(name: &str) -> Result<Escrow, KelError> {
         "out_of_order" => Escrow::OutOfOrder,
         "likely_duplicitous" => Escrow::LikelyDuplicitous,
         "misfit" => Escrow::Misfit,
+        "delegable" => Escrow::Delegable,
         other => return Err(fail(format!("unknown escrow {other:?}"))),
     })
 }
@@ -453,6 +455,8 @@ struct EscrowedMirror {
     /// Absent from records written before origins were kept, all of which were remote.
     #[serde(default)]
     local: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    approval: Option<SourceMirror>,
 }
 
 impl EscrowedMirror {
@@ -467,6 +471,7 @@ impl EscrowedMirror {
             source: escrowed.source.as_ref().map(SourceMirror::write).transpose()?,
             since: escrowed.since.as_str().to_owned(),
             local: escrowed.origin == Origin::Local,
+            approval: escrowed.approval.as_ref().map(SourceMirror::write).transpose()?,
         })
     }
 
@@ -481,6 +486,7 @@ impl EscrowedMirror {
             source: self.source.as_ref().map(SourceMirror::read).transpose()?,
             since: timestamp(&self.since)?,
             origin: if self.local { Origin::Local } else { Origin::Remote },
+            approval: self.approval.as_ref().map(SourceMirror::read).transpose()?,
         })
     }
 }
