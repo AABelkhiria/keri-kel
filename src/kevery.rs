@@ -89,6 +89,7 @@ use keri_protocol::stream::{FirstSeenReplayCouple, Message, ReceiptQuadruple, Tr
 use crate::error::{Escrow, KelError};
 use crate::event::{EventSeal, KeyEventFields};
 use crate::kever::{Delegations, Kever, Offer, Origin, Verified, verified, witness_keys};
+use crate::lifetime::{EscrowLifetimes, before};
 use crate::notice::NoticeTrust;
 use crate::query::{Answered, witnessed};
 use crate::store::{MemoryStore, Store};
@@ -1407,6 +1408,49 @@ impl<S: Store> Kevery<S> {
             .saturating_add(receipts)
             .saturating_add(replies)
             .saturating_add(queries))
+    }
+
+    /// Drops what has waited longer than its escrow's lifetime at `now`, as keripy's escrow
+    /// processors do, and returns how many were dropped. Call it before processing escrows.
+    /// Timestamps compare as text, as in [`Self::expire_escrows`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KelError::Store`] when the store fails.
+    pub fn expire_escrows_after(&mut self, now: &Timestamp, lifetimes: &EscrowLifetimes) -> Result<usize, KelError> {
+        let cutoff = |lifetime: Option<u64>| lifetime.and_then(|seconds| before(now, seconds));
+        let mut dropped: usize = 0;
+        for (reason, lifetime) in [
+            (Escrow::OutOfOrder, lifetimes.out_of_order),
+            (Escrow::PartiallySigned, lifetimes.partially_signed),
+            (Escrow::PartiallyWitnessed, lifetimes.partially_witnessed),
+            (Escrow::PartiallyDelegated, lifetimes.partially_delegated),
+            (Escrow::LikelyDuplicitous, lifetimes.likely_duplicitous),
+            (Escrow::Delegable, lifetimes.delegable),
+            (Escrow::Misfit, lifetimes.misfit),
+        ] {
+            let Some(cutoff) = cutoff(lifetime) else {
+                continue;
+            };
+            for (identifier, said, escrowed) in self.store.escrowed_for(reason).map_err(KelError::store)? {
+                if escrowed.since < cutoff {
+                    self.store
+                        .remove_escrowed(&identifier, &said)
+                        .map_err(KelError::store)?;
+                    dropped = dropped.saturating_add(1);
+                }
+            }
+        }
+        if let Some(cutoff) = cutoff(lifetimes.receipts) {
+            dropped = dropped.saturating_add(self.store.expire_receipts(&cutoff).map_err(KelError::store)?);
+        }
+        if let Some(cutoff) = cutoff(lifetimes.replies) {
+            dropped = dropped.saturating_add(self.store.expire_escrowed_replies(&cutoff).map_err(KelError::store)?);
+        }
+        if let Some(cutoff) = cutoff(lifetimes.queries) {
+            dropped = dropped.saturating_add(self.store.expire_escrowed_queries(&cutoff).map_err(KelError::store)?);
+        }
+        Ok(dropped)
     }
 
     /// Returns an identifier's key state, when its inception has been accepted.
