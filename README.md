@@ -30,8 +30,9 @@ A `Kever` validates one identifier's log: inceptions, rotations and interactions
 weighted thresholds, partial rotations, witnesses and recovery rotations. A `Kevery` holds many
 identifiers' logs: it routes receipts, approves delegated events against their delegators' logs,
 escrows what cannot be decided yet, keeps replies (key state notices, end roles, locations and
-watcher registrations), answers queries and adjudicates watchers' reports. One keripy defect is not
-followed: an older key state notice never replaces a newer one.
+watcher registrations), answers queries and adjudicates watchers' reports. Two keripy defects are not
+followed: an older key state notice never replaces a newer one, and one signature offered in
+several encodings counts once toward a threshold, not once per encoding.
 
 A `Kevery` validates strictly by default, as a watcher does. Told which identifiers its process
 controls (`Kevery::owning`), it accepts their events from local offers (`Kevery::process_from`)

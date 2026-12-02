@@ -365,7 +365,13 @@ impl Kever {
             EventKind::DelegatedRotation => self.delegator.as_ref(),
             _ => None,
         };
-        if locality.misfit(&self.identifier, &rotation.witnesses, delegator) {
+        // keripy asks about the witnesses in force before a rotation that leaves none.
+        let receipting = if rotation.witnesses.is_empty() {
+            &self.witnesses
+        } else {
+            &rotation.witnesses
+        };
+        if locality.misfit(&self.identifier, receipting, delegator) {
             return Err(KelError::MisfitSource);
         }
         if !rotation
@@ -383,7 +389,7 @@ impl Kever {
         {
             return Err(KelError::PriorNextNotSatisfied);
         }
-        let held = locality.holds(&self.identifier, &rotation.witnesses);
+        let held = locality.holds(&self.identifier, receipting);
         let witness_signatures = check_witnessed(
             raw,
             offer.witness_signatures,
@@ -592,7 +598,7 @@ impl Kever {
             if key.verify(signature.raw(), message).is_err() {
                 continue;
             }
-            if key.qb64_bytes().is_ok_and(|bytes| digest.verify(&bytes)) {
+            if !exposed.contains(&other) && key.qb64_bytes().is_ok_and(|bytes| digest.verify(&bytes)) {
                 exposed.push(other);
             }
         }
@@ -791,23 +797,30 @@ pub(crate) fn witness_keys(witnesses: &[IdentifierPrefix]) -> Vec<VerificationKe
         .collect()
 }
 
-/// keripy's `verifySigs`: drops repeated signatures, then keeps every signature that verifies
-/// against the key at its index, with that index. keripy raises `IndexError` for an index past
-/// the end; it is skipped here.
+/// keripy's `verifySigs`: keeps the signatures that verify against the key at their index, with
+/// that index. keripy raises `IndexError` for an index past the end; it is skipped here. keripy
+/// keeps every encoding of one key's signature and counts each toward a numeric threshold; only
+/// the first is kept here, so a key counts once.
 pub(crate) fn verified(
     signatures: &[IndexedSignature],
     keys: &[VerificationKey],
     message: &[u8],
 ) -> (Vec<usize>, Vec<IndexedSignature>) {
-    unique(signatures)
-        .filter_map(|signature| {
-            let index = usize::try_from(signature.index()).ok()?;
-            let key = keys.get(index)?;
-            key.verify(signature.raw(), message)
-                .is_ok()
-                .then(|| (index, signature.clone()))
-        })
-        .unzip()
+    let mut indices = Vec::new();
+    let mut kept = Vec::new();
+    for signature in unique(signatures) {
+        let Ok(index) = usize::try_from(signature.index()) else {
+            continue;
+        };
+        let Some(key) = keys.get(index) else {
+            continue;
+        };
+        if !indices.contains(&index) && key.verify(signature.raw(), message).is_ok() {
+            indices.push(index);
+            kept.push(signature.clone());
+        }
+    }
+    (indices, kept)
 }
 
 fn unique(signatures: &[IndexedSignature]) -> impl Iterator<Item = &IndexedSignature> {

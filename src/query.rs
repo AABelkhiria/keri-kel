@@ -26,6 +26,7 @@
 //! `processQueryNotFound` (`src/keri/core/eventing.py`). [`LoggedEvent::replay`] writes each
 //! replayed event out as keripy's `cloneEvtMsg` does.
 
+use keri_cesr::crypto::signature::IndexedSignature;
 use keri_protocol::event::key_state::KeyStateRecord;
 use keri_protocol::event::query::QueryMessage;
 use keri_protocol::event::timestamp::Timestamp;
@@ -302,7 +303,16 @@ impl<S: Store> Kevery<S> {
 /// Whether `logged` is fully witnessed against the witness threshold in force.
 pub(crate) fn witnessed(logged: Option<&LoggedEvent>, kever: &Kever) -> bool {
     let threshold = usize::try_from(kever.witness_threshold()).unwrap_or(usize::MAX);
-    logged.is_some_and(|logged| logged.witness_signatures().len() >= threshold)
+    logged.is_some_and(|logged| {
+        let mut indices: Vec<u32> = logged
+            .witness_signatures()
+            .iter()
+            .map(IndexedSignature::index)
+            .collect();
+        indices.sort_unstable();
+        indices.dedup();
+        indices.len() >= threshold
+    })
 }
 
 fn qb64(identifier: &IdentifierPrefix) -> Result<String, KelError> {

@@ -676,8 +676,8 @@ impl<S: Store> Kevery<S> {
             let (_, signatures) = verified(offer.signatures, &stored.keys, raw.raw());
             let (_, witness_signatures) =
                 verified(offer.witness_signatures, &witness_keys(&stored.witnesses), raw.raw());
-            merge(&mut stored.signatures, signatures);
-            merge(&mut stored.witness_signatures, witness_signatures);
+            merge_verified(&mut stored.signatures, signatures);
+            merge_verified(&mut stored.witness_signatures, witness_signatures);
             self.store
                 .update_event(&identifier, found, stored)
                 .map_err(KelError::store)?;
@@ -752,6 +752,10 @@ impl<S: Store> Kevery<S> {
             origin: offer.origin,
         });
         if offer.origin == Origin::Local {
+            // What a copy from elsewhere named as the delegating event does not bind a local offer.
+            if entry.origin == Origin::Remote {
+                entry.source = None;
+            }
             entry.origin = Origin::Local;
         }
         if entering {
@@ -796,8 +800,8 @@ impl<S: Store> Kevery<S> {
         let raw = logged.event.raw();
         let (_, signatures) = verified(&escrowed.signatures, &logged.keys, raw);
         let (_, witness_signatures) = verified(&escrowed.witness_signatures, &witness_keys(&logged.witnesses), raw);
-        merge(&mut logged.signatures, signatures);
-        merge(&mut logged.witness_signatures, witness_signatures);
+        merge_verified(&mut logged.signatures, signatures);
+        merge_verified(&mut logged.witness_signatures, witness_signatures);
         Ok(())
     }
 
@@ -897,7 +901,7 @@ impl<S: Store> Kevery<S> {
         if stopped.is_none() {
             let keys = witness_keys(&receipted.witnesses);
             let (_, verified) = verified(witness_signatures, &keys, receipted.event.raw());
-            merge(&mut receipted.witness_signatures, verified);
+            merge_verified(&mut receipted.witness_signatures, verified);
         }
         self.store
             .update_event(&identifier, sequence_number, receipted)
@@ -1213,8 +1217,8 @@ impl<S: Store> Kevery<S> {
         }
     }
 
-    /// The rest of keripy's `processEscrowUnverWitness` and `processEscrowUnverNonTrans`: a witness
-    /// signature or couple whose event has since been accepted is applied to it.
+    /// Applies a witness signature or couple to its event once that is accepted. keripy does so for
+    /// a couple, and leaves a witness signature waiting unless the event is still escrowed.
     fn apply_to_accepted(&mut self, receipt: &WaitingReceipt, said: &str) -> Result<Matched, KelError> {
         let couple = match &receipt.signature {
             WaitingSignature::Couple(couple) => couple,
@@ -1248,7 +1252,7 @@ impl<S: Store> Kevery<S> {
         {
             Some(index) => {
                 if let Some(signature) = promote(couple, index) {
-                    merge(&mut stored.witness_signatures, vec![signature]);
+                    merge_verified(&mut stored.witness_signatures, vec![signature]);
                 }
             }
             None => {
@@ -1279,8 +1283,9 @@ impl<S: Store> Kevery<S> {
         else {
             return Ok(Matched::Kept);
         };
+        // Another event holds the number; a recovery may yet put the receipted one there.
         if stored.event.said() != Some(said) {
-            return Ok(Matched::Dropped);
+            return Ok(Matched::Kept);
         }
         let (_, verified) = verified(
             std::slice::from_ref(signature),
@@ -1290,7 +1295,7 @@ impl<S: Store> Kevery<S> {
         if verified.is_empty() {
             return Ok(Matched::Dropped);
         }
-        merge(&mut stored.witness_signatures, verified);
+        merge_verified(&mut stored.witness_signatures, verified);
         self.store
             .update_event(&identifier, receipt.sequence_number, stored)
             .map_err(KelError::store)?;
@@ -1577,6 +1582,15 @@ fn sorted<T: Clone>(items: &[T], key: impl Fn(&T) -> Result<String, KelError>) -
     Ok(keyed.into_iter().map(|(_, item)| item).collect())
 }
 
+/// Adds each verified signature whose index holds none yet, so a key is stored once.
+fn merge_verified(stored: &mut Vec<IndexedSignature>, added: Vec<IndexedSignature>) {
+    for signature in added {
+        if !stored.iter().any(|held| held.index() == signature.index()) {
+            stored.push(signature);
+        }
+    }
+}
+
 /// Adds each signature not already stored, keripy's set semantics for stored signatures.
 fn merge(stored: &mut Vec<IndexedSignature>, added: Vec<IndexedSignature>) {
     for signature in added {
@@ -1604,7 +1618,7 @@ fn apply_couples(stored: &mut LoggedEvent, couples: &[ReceiptCouple]) {
         {
             Some(index) => {
                 if let Some(signature) = promote(couple, index) {
-                    merge(&mut stored.witness_signatures, vec![signature]);
+                    merge_verified(&mut stored.witness_signatures, vec![signature]);
                 }
             }
             None => {

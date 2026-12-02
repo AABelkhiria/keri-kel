@@ -3,6 +3,18 @@
 > Following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 > and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.2] - 2026-12-02
+
+### Fixed
+
+- A key or witness counts once toward a numeric threshold. One signature offered in several
+  encodings was counted once per encoding, as keripy counts it, so a single signer could meet a
+  threshold of several. An accepted event now stores one signature per key and per witness.
+- A rotation leaving an identifier with no witnesses is treated as witnessed here when a witness in
+  force before it is controlled by this process, as keripy does, so it is a misfit from elsewhere.
+- A witness signature waiting for an event is kept when another event holds its sequence number.
+- A local offer no longer inherits the delegating event named by an earlier copy from elsewhere.
+
 ## [0.1.1] - 2026-12-01
 
 ### Added
