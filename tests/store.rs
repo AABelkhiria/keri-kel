@@ -7,9 +7,9 @@ use std::cell::Cell;
 use std::error::Error;
 
 use keri_kel::{
-    EndRoleRecord, Escrow, EscrowStore, EscrowedEvent, EscrowedQuery, EscrowedReply, KelError, KelStore, Kever, Kevery,
-    KeyStateNotice, LocationRecord, LoggedEvent, MemoryStore, ObservationRecord, ReceiptStore, ReplyStore, StoreError,
-    WaitingReceipt,
+    EndRoleRecord, Escrow, EscrowStore, EscrowedEvent, EscrowedQuery, EscrowedReply, IngestError, KelError, KelStore,
+    Kever, Kevery, KeyStateNotice, LocationRecord, LoggedEvent, MemoryStore, ObservationRecord, Origin, ReceiptStore,
+    ReplyStore, StoreError, WaitingReceipt,
 };
 use keri_protocol::event::timestamp::Timestamp;
 use keri_protocol::stream::Message;
@@ -367,5 +367,48 @@ fn a_failing_store_is_reported_not_taken_for_a_refusal() -> Result<(), Box<dyn E
     assert_eq!(kevery.escrowed_event_count()?, 1, "the waiting event was kept");
     kevery.process(&message("first_interaction")?, &now)?;
     assert_eq!(kevery.process_escrows(&now)?, 1);
+    Ok(())
+}
+
+/// A store that cannot write stops ingesting a stream with its own error.
+#[test]
+fn a_failing_store_stops_ingesting() -> Result<(), Box<dyn Error>> {
+    let fixture = fixture(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/fixtures/out-of-order-keripy/v1.json"
+    )))?;
+    let now = Timestamp::parse(&fixture.now)?;
+    let scenario = fixture
+        .scenarios
+        .iter()
+        .find(|scenario| scenario.name == "gap_in_a_known_log")
+        .ok_or("no such scenario")?;
+    let raw = |index: usize| -> Result<Vec<u8>, Box<dyn Error>> {
+        decode_hex(&scenario.steps.get(index).ok_or("no such step")?.raw_hex)
+    };
+
+    let mut kevery = Kevery::with_store(Failing::default());
+    assert_eq!(kevery.ingest(&raw(0)?, Origin::Remote, &now)?.accepted(), 1);
+    kevery.store().failing.set(true);
+    let stream = [raw(1)?, raw(2)?].concat();
+    let error = kevery
+        .ingest(&stream, Origin::Remote, &now)
+        .err()
+        .ok_or("the stream was taken into a store that cannot write")?;
+    assert!(
+        matches!(
+            error,
+            IngestError::Kel {
+                source: KelError::Store { .. }
+            }
+        ),
+        "got {error:?}"
+    );
+    assert!(error.source().is_some());
+
+    kevery.store().failing.set(false);
+    assert_eq!(kevery.escrowed_event_count()?, 0);
+    let ingested = kevery.ingest(&stream, Origin::Remote, &now)?;
+    assert_eq!(ingested.released(), 1);
     Ok(())
 }
