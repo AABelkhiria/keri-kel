@@ -20,7 +20,8 @@
 //! applies receipts, approves delegated events against their delegators' logs, and keeps events
 //! that arrive out of order, are short of signatures or of their delegator's approval, with
 //! everything offered for them, until more arrive. An event contradicting an accepted one is kept
-//! aside as likely duplicitous.
+//! aside as likely duplicitous. [`Kevery::ingest`] takes a whole CESR stream and says what became
+//! of it.
 //!
 //! A recovery rotation, signed with the keys the latest establishment event committed to, may
 //! supersede the interactions accepted since; [`Kevery`] keeps the superseded events apart. A
@@ -45,6 +46,7 @@ pub mod codec;
 pub mod endpoint;
 pub mod error;
 pub mod event;
+pub mod ingest;
 pub mod kever;
 pub mod kevery;
 pub mod lifetime;
@@ -59,6 +61,7 @@ pub use codec::Record;
 pub use endpoint::{EndRoleRecord, LocationRecord};
 pub use error::{Escrow, KelError};
 pub use event::{EventSeal, KeyEventFields};
+pub use ingest::{IngestError, Ingested, Refused};
 pub use kever::{Kever, Origin};
 pub use kevery::{EscrowedEvent, Kevery, LoggedEvent, Processed, ValidatorReceipt, WaitingReceipt, WaitingSignature};
 pub use lifetime::EscrowLifetimes;
