@@ -44,6 +44,9 @@ pub enum Escrow {
     /// An event only this process may introduce arrived from elsewhere; keripy's misfit escrow,
     /// which holds it aside and never accepts it.
     Misfit,
+    /// A delegated event waits for the delegator, controlled by this process, to approve it;
+    /// keripy's delegables escrow.
+    Delegable,
 }
 
 /// Stable key event validation failures.
@@ -124,6 +127,9 @@ pub enum KelError {
     /// An event for an identifier this process controls, witnesses or delegates to arrived from
     /// elsewhere.
     MisfitSource,
+    /// A delegated event whose delegator this process controls names no delegating event, and the
+    /// delegator has not approved it yet.
+    DelegationNotApproved,
     /// A delegated identifier rotated with a plain rotation (`rot`); its rotations must be
     /// delegated (`drt`), so that its delegator approves them.
     UndelegatedRotation,
@@ -266,6 +272,7 @@ impl KelError {
             Self::OutOfOrder { .. } => Some(Escrow::OutOfOrder),
             Self::LikelyDuplicitous => Some(Escrow::LikelyDuplicitous),
             Self::MisfitSource => Some(Escrow::Misfit),
+            Self::DelegationNotApproved => Some(Escrow::Delegable),
             _ => None,
         }
     }
@@ -371,6 +378,7 @@ impl fmt::Display for KelError {
             Self::NotFullyWitnessed => formatter.write_str("witness signatures do not meet the witness threshold"),
             Self::MisfitSource => formatter
                 .write_str("event for an identifier controlled, witnessed or delegated here came from elsewhere"),
+            Self::DelegationNotApproved => formatter.write_str("delegator controlled here has not approved the event"),
             Self::UndelegatedRotation => formatter.write_str("delegated identifier rotated without delegation"),
             Self::DelegatorUnknown => formatter.write_str("delegator's log is not known"),
             Self::DelegationForbidden => formatter.write_str("delegator does not allow delegation"),

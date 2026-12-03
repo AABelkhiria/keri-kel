@@ -8,6 +8,7 @@ edition = "2024"
 cargo-fuzz = true
 
 [dependencies]
+keri-cesr = "0.1.0"
 keri-kel = { path = ".." }
 keri-protocol = "0.2.1"
 libfuzzer-sys = "0.4.13"

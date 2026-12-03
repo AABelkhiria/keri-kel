@@ -24,6 +24,7 @@ this crate validates.
 | `adjudication` | Whether watchers' reports agree with the local state |
 | `codec` | Every record a store keeps, written as readable JSON bytes and read back |
 | `store` | Where a `Kevery` keeps its state: traits, and an in-memory store |
+| `lifetime` | How long each escrow keeps what waits in it |
 | `error` | Why an event was refused, and whether waiting could help |
 
 A `Kever` validates one identifier's log: inceptions, rotations and interactions, with numeric or
@@ -38,7 +39,12 @@ A `Kevery` validates strictly by default, as a watcher does. Told which identifi
 controls (`Kevery::owning`), it accepts their events from local offers (`Kevery::process_from`)
 once they are fully signed, before their witnesses receipt them, as keripy does for an agent's own
 identifiers; `Kevery::fully_witnessed` says when the receipts have arrived. The same events
-arriving from elsewhere are kept aside as misfits.
+arriving from elsewhere are kept aside as misfits. A delegated event whose delegator the process
+controls waits until the delegator approves it (`Kevery::approve_delegation`,
+`Kevery::process_escrow_delegables`).
+
+`Kevery::expire_escrows_after` drops what has waited longer than its escrow's lifetime;
+`EscrowLifetimes::keripy` gives keripy's.
 
 Nothing here reads a clock or a network: the first-seen time is an argument. A `Kevery` keeps its
 state in a `MemoryStore` by default, or through `Kevery::with_store` in any type implementing the

@@ -3,6 +3,19 @@
 > Following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 > and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.3] - 2026-12-03
+
+### Added
+
+- Approved delegations: a delegated event offered locally whose delegator the process controls
+  waits as `Escrow::Delegable` until `Kevery::approve_delegation` names its delegating event, and
+  `Kevery::process_escrow_delegables` then offers it again, verified against keripy's delegables
+  escrow. `approve_delegation` also records the delegating event of an accepted event that holds
+  none.
+- `Kevery::expire_escrows_after` and `EscrowLifetimes`: each escrow drops its entries after its own
+  lifetime, keripy's by default, verified against keripy under a moved clock.
+- `KelError::DelegationNotApproved` and `EscrowedEvent::approval`.
+
 ## [0.1.2] - 2026-12-02
 
 ### Fixed

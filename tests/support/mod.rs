@@ -12,9 +12,13 @@ use std::error::Error;
 
 use keri_cesr::crypto::signature::IndexedSignature;
 use keri_cesr::sequence::SequenceNumber;
-use keri_kel::{Answer, Answered, Escrow, EscrowStore, KelError, Kevery, NoticeTrust, Origin, Processed};
+use keri_kel::{
+    Answer, Answered, Escrow, EscrowLifetimes, EscrowStore, KelError, Kevery, NoticeTrust, Origin, Processed,
+};
+use keri_protocol::attachment::SealSourceCouple;
 use keri_protocol::event::timestamp::Timestamp;
 use keri_protocol::prefix::IdentifierPrefix;
+use keri_protocol::said::Said;
 use keri_protocol::stream::Message;
 use serde::Deserialize;
 
@@ -71,17 +75,37 @@ pub(crate) struct NoticeSnapshot {
 #[derive(Debug, Deserialize)]
 pub(crate) struct Step {
     pub(crate) label: String,
+    #[serde(default)]
     pub(crate) raw: String,
+    #[serde(default)]
     pub(crate) raw_hex: String,
+    #[serde(default)]
     pub(crate) rust_outcome: String,
     /// `local` when the message was offered as one the process made.
     #[serde(default)]
     pub(crate) origin: Option<String>,
+    #[serde(default)]
     pub(crate) keripy: KeripyOutcome,
+    /// A delegation the delegator approves in place of a message.
+    #[serde(default)]
+    pub(crate) approve: Option<Approval>,
+    /// Seconds keripy's clock moves forward in place of a message, and the time it then shows.
+    #[serde(default)]
+    pub(crate) advance_seconds: Option<u64>,
+    #[serde(default)]
+    pub(crate) now: Option<String>,
     pub(crate) after: Snapshot,
 }
 
 #[derive(Debug, Deserialize)]
+pub(crate) struct Approval {
+    pub(crate) identifier: String,
+    pub(crate) sequence_number: u128,
+    pub(crate) said: String,
+    pub(crate) source: Delegation,
+}
+
+#[derive(Debug, Default, Deserialize)]
 pub(crate) struct KeripyOutcome {
     pub(crate) raised: Option<String>,
     #[serde(default)]
@@ -168,6 +192,9 @@ pub(crate) struct Snapshot {
     /// Every event keripy ever set aside as a misfit; it never removes one.
     #[serde(default)]
     pub(crate) misfits: Vec<MisfitSnapshot>,
+    /// The events waiting for a delegator controlled here to approve them.
+    #[serde(default)]
+    pub(crate) delegables: Vec<MisfitSnapshot>,
 }
 
 #[derive(Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -248,6 +275,7 @@ pub(crate) fn outcome_matches(result: &Result<Processed, KelError>, expected: &s
         "Escrowed:OutOfOrder" => matches!(result, Ok(Processed::Escrowed(Escrow::OutOfOrder))),
         "Escrowed:LikelyDuplicitous" => matches!(result, Ok(Processed::Escrowed(Escrow::LikelyDuplicitous))),
         "Escrowed:Misfit" => matches!(result, Ok(Processed::Escrowed(Escrow::Misfit))),
+        "Escrowed:Delegable" => matches!(result, Ok(Processed::Escrowed(Escrow::Delegable))),
         "Escrowed:UnverifiedTransferableReceipt" => {
             matches!(result, Ok(Processed::Escrowed(Escrow::UnverifiedTransferableReceipt)))
         }
@@ -354,8 +382,23 @@ fn compare_misfits(kevery: &Kevery, expected: &Snapshot, context: &str) -> Resul
     Ok(misfits.len())
 }
 
+/// Checks the events waiting for approval and returns how many; keripy counts them apart.
+fn compare_delegables(kevery: &Kevery, expected: &Snapshot, context: &str) -> Result<usize, Box<dyn Error>> {
+    let mut delegables = Vec::new();
+    for (identifier, said, escrowed) in kevery.store().escrowed_for(Escrow::Delegable)? {
+        delegables.push(MisfitSnapshot {
+            identifier,
+            sequence_number: escrowed.sequence_number(),
+            said,
+        });
+    }
+    delegables.sort();
+    assert_eq!(delegables, expected.delegables, "{context}: delegables");
+    Ok(delegables.len())
+}
+
 pub(crate) fn compare(kevery: &Kevery, expected: &Snapshot, context: &str) -> Result<(), Box<dyn Error>> {
-    let misfits = compare_misfits(kevery, expected, context)?;
+    let misfits = compare_misfits(kevery, expected, context)? + compare_delegables(kevery, expected, context)?;
     assert_eq!(
         kevery.escrowed_event_count()? - misfits,
         expected.escrowed_events,
@@ -474,6 +517,28 @@ pub(crate) fn offer(
     Ok(result)
 }
 
+/// A step that is no message: the delegator approves a delegation, or the clock moves. What
+/// outlived its escrow is then dropped and escrows are processed, as keripy's processors do.
+fn unprompted(kevery: &mut Kevery, step: &Step, now: &mut Timestamp) -> Result<(), Box<dyn Error>> {
+    if let Some(approval) = &step.approve {
+        kevery.approve_delegation(
+            &IdentifierPrefix::from_qb64(&approval.identifier)?,
+            approval.sequence_number,
+            &Said::from_qb64(&approval.said)?,
+            SealSourceCouple::new(
+                SequenceNumber::new(approval.source.sequence_number),
+                Said::from_qb64(&approval.source.said)?,
+            ),
+        )?;
+    }
+    if step.advance_seconds.is_some() {
+        *now = Timestamp::parse(step.now.as_deref().ok_or("a clock step without its time")?)?;
+    }
+    kevery.expire_escrows_after(now, &EscrowLifetimes::keripy())?;
+    kevery.process_escrows(now)?;
+    Ok(())
+}
+
 /// An empty set of logs, applying the scenario's trust policy and owned prefixes.
 pub(crate) fn kevery_for(scenario: &Scenario) -> Result<Kevery, Box<dyn Error>> {
     let owned = scenario
@@ -506,17 +571,23 @@ pub(crate) fn replay(
     for scenario in scenarios {
         assert_ne!(scenario.note, "");
         let mut kevery = kevery_for(scenario)?;
+        let mut now = now.clone();
         for step in &scenario.steps {
             steps += 1;
             let context = format!("{}/{}", scenario.name, step.label);
-            let result = offer(&mut kevery, step, now)?;
-            assert!(
-                outcome_matches(&result, &step.rust_outcome),
-                "{context}: expected {}, got {result:?} (keripy raised {:?}: {:?})",
-                step.rust_outcome,
-                step.keripy.raised,
-                step.keripy.message
-            );
+            if step.approve.is_some() || step.advance_seconds.is_some() {
+                unprompted(&mut kevery, step, &mut now)?;
+            } else {
+                let result = offer(&mut kevery, step, &now)?;
+                assert!(
+                    outcome_matches(&result, &step.rust_outcome),
+                    "{context}: expected {}, got {result:?} (keripy raised {:?}: {:?})",
+                    step.rust_outcome,
+                    step.keripy.raised,
+                    step.keripy.message
+                );
+            }
+            kevery.process_escrow_delegables(&now)?;
             let answers = kevery.take_answers().iter().map(ours).collect::<Result<Vec<_>, _>>()?;
             let expected = step
                 .keripy
