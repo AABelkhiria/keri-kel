@@ -21,7 +21,8 @@ fuzz_target!(|data: &[u8]| {
     // owned: nothing panics, every accepted log can write its state, every accepted delegated
     // inception holds the delegating event that approved it unless something is owned, nothing is
     // a misfit when nothing is owned, and once the escrows have settled another pass changes
-    // nothing.
+    // nothing. Ingested whole with nothing owned, the stream ends where its messages offered one by
+    // one, then one escrow pass, end.
     let Some((&choice, data)) = data.split_first() else {
         return;
     };
@@ -121,6 +122,37 @@ fuzz_target!(|data: &[u8]| {
                     );
                 }
             }
+        }
+    }
+    let mut ingesting = Kevery::new();
+    let ingested = match ingesting.ingest(data, Origin::Remote, &now) {
+        Ok(ingested) => ingested,
+        Err(error) => panic!("a stream that parses was not ingested: {error}"),
+    };
+    let mut offering = Kevery::new();
+    for message in &messages {
+        if let Err(KelError::Store { .. }) = offering.process_from(message, Origin::Remote, &now) {
+            panic!("the memory store failed");
+        }
+    }
+    held(offering.process_escrows(&now));
+    held(offering.process_escrow_delegables(&now));
+    assert_eq!(ingested.messages(), messages.len());
+    assert_eq!(
+        held(ingesting.escrowed_event_count()),
+        held(offering.escrowed_event_count())
+    );
+    assert_eq!(
+        held(ingesting.waiting_receipt_count()),
+        held(offering.waiting_receipt_count())
+    );
+    for message in &messages {
+        if let Ok(event) = KeyEventFields::read(message.event()) {
+            assert_eq!(
+                held(ingesting.kever(event.identifier())),
+                held(offering.kever(event.identifier())),
+                "ingesting and offering one by one hold different key states"
+            );
         }
     }
 });

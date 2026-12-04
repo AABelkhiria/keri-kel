@@ -4,7 +4,7 @@
 //! event it fetches. The measured log is one identifier's inception followed by alternating
 //! interactions and rotations, each signed by one key, processed into an empty store: once as a
 //! log received from elsewhere, and once as an owned, witnessed log offered locally before any
-//! witness has receipted it.
+//! witness has receipted it. The received log is also ingested as one stream.
 
 use std::hint::black_box;
 
@@ -25,7 +25,7 @@ use keri_protocol::stream::Message;
 const STAMP: &str = "2021-01-01T00:00:00.000000+00:00";
 const EVENTS: u8 = 32;
 
-fn signed(event: &KeyEvent, signer: &Signer) -> Option<Message> {
+fn signed(event: &KeyEvent, signer: &Signer) -> Option<Vec<u8>> {
     let signature = signer
         .sign_indexed(event.raw(), SignaturePlacement::both_lists(0))
         .ok()?;
@@ -33,7 +33,7 @@ fn signed(event: &KeyEvent, signer: &Signer) -> Option<Message> {
         .controller_signatures(vec![signature])
         .build()
         .ok()?;
-    Message::from_bytes(bytes.as_bytes()).ok()
+    Some(bytes.as_bytes().to_vec())
 }
 
 fn commitment(signer: &Signer) -> Option<Digest> {
@@ -45,7 +45,7 @@ fn commitment(signer: &Signer) -> Option<Digest> {
 
 /// One inception with `witnesses`, all of them required, and `EVENTS` more events, alternating
 /// interaction and rotation.
-fn log(witnesses: &[IdentifierPrefix]) -> Option<(IdentifierPrefix, Vec<Message>)> {
+fn log(witnesses: &[IdentifierPrefix]) -> Option<(IdentifierPrefix, Vec<Vec<u8>>)> {
     let signers: Vec<Signer> = (0..=EVENTS)
         .map(|seed| Signer::from_seed(&[seed.wrapping_add(1); 32], KeyTransferability::Transferable).ok())
         .collect::<Option<_>>()?;
@@ -100,13 +100,21 @@ fn witnesses() -> Option<Vec<IdentifierPrefix>> {
         .collect()
 }
 
+fn parsed(messages: &[Vec<u8>]) -> Option<Vec<Message>> {
+    messages.iter().map(|bytes| Message::from_bytes(bytes).ok()).collect()
+}
+
 fn benchmark_kevery(criterion: &mut Criterion) {
-    let (Some((_, received)), Some(witnesses), Ok(stamp)) = (log(&[]), witnesses(), Timestamp::parse(STAMP)) else {
+    let (Some((_, log_bytes)), Some(witnesses), Ok(stamp)) = (log(&[]), witnesses(), Timestamp::parse(STAMP)) else {
         return;
     };
-    let Some((owned, offered)) = log(&witnesses) else {
+    let (Some(received), Some((owned, offered))) = (parsed(&log_bytes), log(&witnesses)) else {
         return;
     };
+    let Some(offered) = parsed(&offered) else {
+        return;
+    };
+    let stream = log_bytes.concat();
     let mut group = criterion.benchmark_group("kevery");
     group.bench_function("process/received_log_of_33_events", |bencher| {
         bencher.iter(|| {
@@ -114,6 +122,13 @@ fn benchmark_kevery(criterion: &mut Criterion) {
             for message in &received {
                 kevery.process(black_box(message), &stamp).ok()?;
             }
+            Some(kevery)
+        });
+    });
+    group.bench_function("ingest/received_log_of_33_events", |bencher| {
+        bencher.iter(|| {
+            let mut kevery = Kevery::new();
+            kevery.ingest(black_box(&stream), Origin::Remote, &stamp).ok()?;
             Some(kevery)
         });
     });

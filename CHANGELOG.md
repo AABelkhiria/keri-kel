@@ -3,6 +3,12 @@
 > Following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 > and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.4] - 2026-12-04
+
+### Added
+
+- `Kevery::ingest` with `Ingested` and `IngestError`: takes a whole CESR stream and reports what became of it.
+
 ## [0.1.3] - 2026-12-03
 
 ### Added

@@ -16,6 +16,7 @@ this crate validates.
 | `event` | Reads a key event off the wire, verifying its SAID and, for an inception, its prefix |
 | `kever` | One identifier's key state, extended event by event under keripy's rules |
 | `kevery` | Many identifiers' logs: routes messages, approves delegated events, and escrows what cannot be decided yet |
+| `ingest` | Takes a whole CESR stream into a `Kevery` and says what became of it |
 | `reply` | How a reply is verified and escrowed, for every route a `Kevery` keeps |
 | `notice` | Key state notices: which `/ksn` replies a `Kevery` keeps, and whose it trusts |
 | `endpoint` | End roles and locations: which `/end/role` and `/loc/scheme` replies a `Kevery` keeps |
@@ -42,6 +43,9 @@ identifiers; `Kevery::fully_witnessed` says when the receipts have arrived. The 
 arriving from elsewhere are kept aside as misfits. A delegated event whose delegator the process
 controls waits until the delegator approves it (`Kevery::approve_delegation`,
 `Kevery::process_escrow_delegables`).
+
+`Kevery::ingest` parses a whole CESR stream, offers each message, runs one escrow pass and returns
+what became of it, handing back the messages of kinds it does not process, such as `exn`.
 
 `Kevery::expire_escrows_after` drops what has waited longer than its escrow's lifetime;
 `EscrowLifetimes::keripy` gives keripy's.
