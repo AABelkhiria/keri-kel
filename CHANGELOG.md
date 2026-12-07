@@ -3,6 +3,16 @@
 > Following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 > and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0]
+
+### Added
+
+- `Kevery::forget_key_state_notices`: forgets every notice kept about an identifier.
+
+### Changed
+
+- `ReplyStore` gains `remove_key_state_notices`, which every store must implement.
+
 ## [0.1.4] - 2026-12-04
 
 ### Added
