@@ -10,11 +10,8 @@
 //!
 //! This ports keripy's `Kevery.processReplyKeyStateNotice` (`src/keri/core/eventing.py`).
 //!
-//! One behaviour differs. keripy looks up the notice it kept before from a source by the reported
-//! event's SAID, while it stores replies under their own SAIDs, so it never finds one: it compares
-//! no dates, and keeps a notice made earlier than the one it replaces. Here the notice kept before
-//! is found, and a reply not newer than it is refused, as keripy's best-available-data rule
-//! intends.
+//! A reply not newer than the notice kept before from its source is refused, as keripy's
+//! best-available-data rule intends.
 
 use keri_protocol::event::key_state::KeyStateRecord;
 use keri_protocol::event::timestamp::Timestamp;
@@ -110,7 +107,7 @@ impl<S: Store> Kevery<S> {
             .store
             .key_state_notice(&identifier, &source_text)
             .map_err(KelError::store)?;
-        // keripy finds no earlier notice at all, so the same reply offered again is accepted again.
+        // The same reply offered again is accepted again.
         let verdict = self.verify_reply(
             offered,
             source,

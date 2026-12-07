@@ -18,9 +18,8 @@
 //! keripy does not verify a query's signatures: they only name the requester. Neither does this
 //! crate; whether a requester may ask is the application's decision. A query signed by a
 //! transferable requester's latest establishment keys names that requester; one signed by a
-//! non-transferable key names that key. keripy cannot escrow a query without a transferable
-//! requester: it raises while escrowing, and the query is lost. Here such a query is refused with
-//! [`KelError::QueryUnanswerable`].
+//! non-transferable key names that key. A query that cannot be answered yet and names no
+//! transferable requester is refused with [`KelError::QueryUnanswerable`].
 //!
 //! This ports keripy's `Kevery.processQuery`, `escrowQueryNotFoundEvent` and
 //! `processQueryNotFound` (`src/keri/core/eventing.py`). [`LoggedEvent::replay`] writes each

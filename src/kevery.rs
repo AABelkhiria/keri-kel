@@ -54,10 +54,7 @@
 //! delegated supersession, and so does this crate ([`KelError::SupersedingDelegationNotLater`],
 //! [`KelError::SupersededWithoutDelegation`]).
 //!
-//! One behaviour differs. When a witness's receipt couple is attached to an event, keripy's
-//! `processAttachedReceiptCouples` compares the couple's key, a string, against a list of prefix
-//! objects, which never matches, so the witness's signature is stored as a plain receipt and never
-//! counts toward the witness threshold. It is stored as the witness signature it is here, as
+//! A witness's receipt couple attached to an event is stored as the witness signature it is, as
 //! keripy's `processReceipt` does for the same couple arriving in a receipt message.
 //!
 //! A `Kevery` may be told which identifiers its process controls ([`Kevery::owning`],
@@ -66,14 +63,14 @@
 //! receipts, offered locally is accepted once fully signed, without waiting for witnesses or a
 //! delegator; [`Kevery::fully_witnessed`] says when its receipts have arrived. The same event from
 //! elsewhere, or a delegated event from elsewhere naming an owned delegator, is a misfit: kept
-//! aside and never accepted. A misfit is dropped once its event is accepted locally, where keripy
-//! keeps it for good. With nothing owned, origin changes nothing.
+//! aside and never accepted. A misfit is dropped once its event is accepted locally. With nothing
+//! owned, origin changes nothing.
 //!
 //! A delegated event offered locally whose delegator is controlled here, naming no delegating
 //! event, is not accepted on finding a seal of it in the delegator's log: it waits, keripy's
 //! delegables escrow, until the delegator approves it with [`Kevery::approve_delegation`], and
-//! [`Kevery::process_escrow_delegables`] then offers it again naming the approved event. keripy
-//! keeps an approval whether or not it holds the event; here one is kept with a held event only.
+//! [`Kevery::process_escrow_delegables`] then offers it again naming the approved event. An
+//! approval is kept with a held event only.
 //!
 //! Escrowed items keep the time they were first escrowed. keripy drops each when its escrow's
 //! lifetime has passed: twenty minutes for out-of-order events and events waiting for approval,
@@ -1017,7 +1014,7 @@ impl<S: Store> Kevery<S> {
         self.hold(held.into_iter().collect())
     }
 
-    /// keripy's `processAttachedReceiptCouples`, without its prefix-comparison defect.
+    /// Applies the receipt couples attached to an event to the event accepted at its number.
     fn attach_couples(&mut self, raw: &SerializedEvent, couples: &[ReceiptCouple]) -> Result<(), KelError> {
         let event = KeyEventFields::read(raw)?;
         let identifier = qb64(event.identifier())?;
@@ -1316,8 +1313,7 @@ impl<S: Store> Kevery<S> {
         }
     }
 
-    /// Applies a witness signature or couple to its event once that is accepted. keripy does so for
-    /// a couple, and leaves a witness signature waiting unless the event is still escrowed.
+    /// Applies a witness signature or couple to its event once that is accepted.
     fn apply_to_accepted(&mut self, receipt: &WaitingReceipt, said: &str) -> Result<Matched, KelError> {
         let couple = match &receipt.signature {
             WaitingSignature::Couple(couple) => couple,
