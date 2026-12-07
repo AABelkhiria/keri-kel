@@ -165,6 +165,19 @@ impl<S: Store> Kevery<S> {
             .map(|(source, notice)| Ok((IdentifierPrefix::from_qb64(&source).map_err(KelError::prefix)?, notice)))
             .collect()
     }
+
+    /// Forgets every key state notice kept about `identifier`, so the next one from any source is
+    /// taken as the first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KelError::Prefix`] for an identifier that cannot be written as qb64, and
+    /// [`KelError::Store`] when the store fails.
+    pub fn forget_key_state_notices(&mut self, identifier: &IdentifierPrefix) -> Result<(), KelError> {
+        self.store
+            .remove_key_state_notices(&qb64(identifier)?)
+            .map_err(KelError::store)
+    }
 }
 
 fn qb64(identifier: &IdentifierPrefix) -> Result<String, KelError> {

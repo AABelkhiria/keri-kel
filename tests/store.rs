@@ -297,6 +297,11 @@ impl ReplyStore for Failing {
         self.inner.put_key_state_notice(identifier, source, notice)
     }
 
+    fn remove_key_state_notices(&mut self, identifier: &str) -> Result<(), StoreError> {
+        self.write()?;
+        self.inner.remove_key_state_notices(identifier)
+    }
+
     fn escrowed_reply(&self, said: &str) -> Result<Option<EscrowedReply>, StoreError> {
         self.inner.escrowed_reply(said)
     }

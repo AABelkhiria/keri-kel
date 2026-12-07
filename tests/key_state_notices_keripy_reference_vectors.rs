@@ -97,6 +97,31 @@ fn an_older_notice_does_not_replace_a_newer_one() -> Result<(), Box<dyn Error>> 
     Ok(())
 }
 
+/// Forgetting an identifier's notices leaves none, and the next one offered is kept again.
+#[test]
+fn forgotten_notices_are_gone_until_offered_again() -> Result<(), Box<dyn Error>> {
+    let fixture = fixture()?;
+    let now = Timestamp::parse(&fixture.now)?;
+    let scenario = &fixture.divergence_older_notice;
+    let (_, steps) = scenario.steps.split_last().ok_or("no steps")?;
+    let mut kevery = kevery_for(scenario)?;
+    for step in steps {
+        offer(&mut kevery, step, &now)??;
+    }
+    let newest = steps.last().ok_or("no notice step")?;
+    let identifier =
+        IdentifierPrefix::from_qb64(&newest.after.key_state_notices.first().ok_or("no notice")?.identifier)?;
+    let kept = kevery.key_state_notices(&identifier)?;
+    assert_ne!(kept.len(), 0);
+
+    kevery.forget_key_state_notices(&identifier)?;
+    assert_eq!(kevery.key_state_notices(&identifier)?.len(), 0);
+
+    offer(&mut kevery, newest, &now)??;
+    assert_eq!(kevery.key_state_notices(&identifier)?, kept);
+    Ok(())
+}
+
 /// A `Kevery` adjudicates from the notices it kept: the witness's and the controller's report of
 /// the state at the inception agree with the local log.
 #[test]
