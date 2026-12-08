@@ -25,7 +25,7 @@ unwrap_used = "deny"
 
 [package]
 name = "keri-kel"
-version = "0.2.0"
+version = "0.2.1"
 description = "KERI key event log validation: accepting events into a log and deriving key state"
 edition = "2024"
 rust-version = "1.97"

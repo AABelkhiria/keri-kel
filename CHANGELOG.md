@@ -3,6 +3,15 @@
 > Following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 > and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1]
+
+### Added
+
+- A reply kept carries the signatures that established it: `KeptReply::proof` returns them as a
+  `ReplyProof`, and `KeptReply::signed` returns the reply with them attached, to pass on, with or
+  without a pipelining count. Only the signatures that verify are kept, each once. A record
+  stored by an earlier version reads without them.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added
