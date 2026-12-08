@@ -11,7 +11,9 @@
 //!   the establishment event of its own that the signature group names;
 //! - a reply signed by a transferable authority whose establishment event is not accepted yet, or
 //!   whose signatures do not yet meet its threshold, waits in the reply escrow, and signatures
-//!   offered for it later are added to it.
+//!   offered for it later are added to it;
+//! - a reply kept carries the signatures that established it ([`ReplyProof`]), so it can be passed
+//!   on for another party to verify ([`KeptReply::signed`]).
 //!
 //! This ports keripy's `Revery.processReply`, `acceptReply` and `processEscrowReply`
 //! (`src/keri/core/routing.py`), using keri-protocol's port of `acceptReply` for the signature
@@ -21,10 +23,10 @@ use std::cell::RefCell;
 
 use keri_cesr::crypto::signature::IndexedSignature;
 use keri_cesr::sequence::SequenceNumber;
-use keri_protocol::attachment::{ReceiptCouple, SignatureSeal, SignedMessageBuilder};
+use keri_protocol::attachment::{AttachmentFraming, ReceiptCouple, SignatureSeal, SignedMessageBuilder};
 use keri_protocol::event::EventError;
 use keri_protocol::event::reply::ReplyMessage;
-use keri_protocol::event::reply::acceptance::{AcceptedReply, SignerEvents, accept};
+use keri_protocol::event::reply::acceptance::{AcceptedReply, Outcome, SignerEvents, accept};
 use keri_protocol::event::reply::route::ReplyRoute;
 use keri_protocol::event::timestamp::Timestamp;
 use keri_protocol::prefix::IdentifierPrefix;
@@ -42,6 +44,17 @@ pub struct KeptReply {
     pub(crate) reply: SerializedEvent,
     pub(crate) timestamp: Timestamp,
     pub(crate) signed_at: Option<u128>,
+    pub(crate) proof: Option<ReplyProof>,
+}
+
+/// The signatures that established a reply.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ReplyProof {
+    /// A non-transferable authority's key and its signature.
+    Couple(Box<ReceiptCouple>),
+    /// A transferable authority's signatures that verified, with the establishment event of its
+    /// own whose keys made them.
+    Group(Box<ReplySignatures>),
 }
 
 impl KeptReply {
@@ -62,6 +75,31 @@ impl KeptReply {
     #[must_use]
     pub const fn signed_at(&self) -> Option<u128> {
         self.signed_at
+    }
+
+    /// Returns the signatures that established the reply, or `None` for a reply kept before they
+    /// were.
+    #[must_use]
+    pub const fn proof(&self) -> Option<&ReplyProof> {
+        self.proof.as_ref()
+    }
+
+    /// Returns the reply with the signatures that established it attached, as it can be passed
+    /// on, or `None` for a reply kept before they were. keripy passes replies on with
+    /// [`AttachmentFraming::Pipelined`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KelError::Reply`] when the reply cannot be read or the message cannot be built.
+    pub fn signed(&self, framing: AttachmentFraming) -> Result<Option<Vec<u8>>, KelError> {
+        let Some(proof) = &self.proof else {
+            return Ok(None);
+        };
+        let reply = ReplyMessage::from_serialized(self.reply.clone()).map_err(KelError::reply)?;
+        Ok(Some(match proof {
+            ReplyProof::Couple(couple) => attached(&reply, core::slice::from_ref(&**couple), None, framing)?,
+            ReplyProof::Group(group) => attached(&reply, &[], Some(group), framing)?,
+        }))
     }
 
     /// What a reply offered now must be newer than, keripy's `osaider` and its date and signer.
@@ -98,7 +136,7 @@ pub(crate) struct OfferedReply<'a> {
 /// What became of a reply whose signatures were checked.
 pub(crate) enum Verdict {
     /// A signature established it; keep it.
-    Accepted(KeptReply),
+    Accepted(Box<KeptReply>),
     /// It waits in the reply escrow.
     Escrowed,
 }
@@ -207,16 +245,6 @@ impl<S> Signers<'_, S> {
     }
 }
 
-/// Whether a signature established a reply, and how.
-#[derive(Clone, Copy)]
-enum Established {
-    No,
-    /// By a non-transferable authority's key.
-    ByKey,
-    /// By a transferable authority's group, from its establishment event at this sequence number.
-    ByGroup(u128),
-}
-
 impl<S: Store> Kevery<S> {
     /// keripy's `Revery.processReply`: dispatches a reply by its route.
     pub(crate) fn process_reply(&mut self, message: &Message, now: &Timestamp) -> Result<Processed, KelError> {
@@ -267,18 +295,21 @@ impl<S: Store> Kevery<S> {
         let groups = merged(offered.groups, escrowed.as_ref().map(EscrowedReply::groups));
         let prior = kept.and_then(|kept| kept.prior(&said, reoffer));
         let (established, waiting) = self.decide(reply, authority, prior.as_ref(), offered.couples, &groups)?;
-        let signed_at = match established {
-            Established::No => None,
-            Established::ByKey => Some(None),
-            Established::ByGroup(sequence_number) => Some(Some(sequence_number)),
+        let proof = match established {
+            Some(ReplyProof::Group(group)) => Some(ReplyProof::Group(Box::new(self.verified(reply, *group)?))),
+            other => other,
         };
-        if let Some(signed_at) = signed_at {
+        if let Some(proof) = proof {
             self.store.remove_escrowed_reply(&said).map_err(KelError::store)?;
-            return Ok(Verdict::Accepted(KeptReply {
+            return Ok(Verdict::Accepted(Box::new(KeptReply {
                 reply: reply.serialized().clone(),
                 timestamp: reply.timestamp().clone(),
-                signed_at,
-            }));
+                signed_at: match &proof {
+                    ReplyProof::Couple(_) => None,
+                    ReplyProof::Group(group) => Some(group.sequence_number),
+                },
+                proof: Some(proof),
+            })));
         }
         if waiting.is_empty() {
             return Err(KelError::UnverifiedReply);
@@ -292,6 +323,32 @@ impl<S: Store> Kevery<S> {
         Ok(Verdict::Escrowed)
     }
 
+    /// The group with only the signatures that verify against the keys of the establishment event
+    /// it names, each once.
+    fn verified(&self, reply: &ReplyMessage, group: ReplySignatures) -> Result<ReplySignatures, KelError> {
+        let signer = group.signer.qb64().map_err(KelError::prefix)?;
+        let logged = self
+            .store
+            .event(&signer, group.sequence_number)
+            .map_err(KelError::store)?;
+        let keys = match &logged {
+            Some(logged) => logged.event().verification_keys().map_err(KelError::reply)?,
+            None => Vec::new(),
+        };
+        let mut signatures: Vec<IndexedSignature> = Vec::with_capacity(group.signatures.len());
+        for signature in group.signatures {
+            let key = usize::try_from(signature.index())
+                .ok()
+                .and_then(|index| keys.get(index));
+            if key.is_some_and(|key| key.verify(signature.raw(), reply.raw()).is_ok())
+                && !signatures.contains(&signature)
+            {
+                signatures.push(signature);
+            }
+        }
+        Ok(ReplySignatures { signatures, ..group })
+    }
+
     /// keri-protocol's `accept`, over the couples and then each signature group in turn, as
     /// keripy's `acceptReply` checks them; a group it cannot check refuses the whole reply.
     fn decide(
@@ -301,19 +358,24 @@ impl<S: Store> Kevery<S> {
         prior: Option<&AcceptedReply>,
         couples: &[ReceiptCouple],
         groups: &[ReplySignatures],
-    ) -> Result<(Established, Vec<ReplySignatures>), KelError> {
+    ) -> Result<(Option<ReplyProof>, Vec<ReplySignatures>), KelError> {
         let signers = Signers {
             store: &self.store,
             failure: RefCell::new(None),
         };
-        let mut established = Established::No;
+        let mut established = None;
         let mut waiting = Vec::new();
         if !couples.is_empty() {
             let message = signed(reply, couples, None)?;
             let acceptance = accept(reply, message.attachments(), authority, prior, &signers);
             signers.checked()?;
-            if acceptance.map_err(KelError::reply)?.is_accepted() {
-                established = Established::ByKey;
+            let acceptance = acceptance.map_err(KelError::reply)?;
+            let accepted = acceptance
+                .couples()
+                .iter()
+                .position(|outcome| *outcome == Outcome::Accepted);
+            if let Some(couple) = accepted.and_then(|at| couples.get(at)) {
+                established = Some(ReplyProof::Couple(Box::new(couple.clone())));
             }
         }
         for group in groups.iter().filter(|group| !group.signatures.is_empty()) {
@@ -322,7 +384,7 @@ impl<S: Store> Kevery<S> {
             signers.checked()?;
             let acceptance = acceptance.map_err(KelError::reply)?;
             if acceptance.is_accepted() {
-                established = Established::ByGroup(group.sequence_number);
+                established = Some(ReplyProof::Group(Box::new(group.clone())));
             } else if acceptance.is_escrowed() {
                 waiting.push(group.clone());
             }
@@ -390,7 +452,19 @@ fn signed(
     couples: &[ReceiptCouple],
     group: Option<&ReplySignatures>,
 ) -> Result<Message, KelError> {
-    let mut builder = SignedMessageBuilder::new(reply.serialized()).receipt_couples(couples.to_vec());
+    Message::from_bytes(&attached(reply, couples, group, AttachmentFraming::Plain)?).map_err(KelError::reply)
+}
+
+/// The bytes of the reply with only these signatures attached.
+fn attached(
+    reply: &ReplyMessage,
+    couples: &[ReceiptCouple],
+    group: Option<&ReplySignatures>,
+    framing: AttachmentFraming,
+) -> Result<Vec<u8>, KelError> {
+    let mut builder = SignedMessageBuilder::new(reply.serialized())
+        .receipt_couples(couples.to_vec())
+        .framing(framing);
     if let Some(group) = group {
         builder = builder
             .controller_signatures(group.signatures.clone())
@@ -401,5 +475,5 @@ fn signed(
             });
     }
     let signed = builder.build().map_err(KelError::reply)?;
-    Message::from_bytes(signed.as_bytes()).map_err(KelError::reply)
+    Ok(signed.as_bytes().to_vec())
 }
