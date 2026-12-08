@@ -53,6 +53,7 @@ what became of it, handing back the messages of kinds it does not process, such 
 Nothing here reads a clock or a network: the first-seen time is an argument. A `Kevery` keeps its
 state in a `MemoryStore` by default, or through `Kevery::with_store` in any type implementing the
 `KelStore`, `EscrowStore`, `ReceiptStore` and `ReplyStore` traits.
+[keri-store-redb](crates/keri-store-redb), in this repository, keeps it in an embedded database.
 
 ## Use
 
@@ -82,8 +83,8 @@ fn validate(stream: &[u8], now: Timestamp) -> Result<Kever, Box<dyn std::error::
 
 ```bash
 cargo fmt --all -- --check
-cargo clippy --all-targets
-cargo test
+cargo clippy --workspace --all-targets
+cargo test --workspace
 cargo deny check
 ```
 

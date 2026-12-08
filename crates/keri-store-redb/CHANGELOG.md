@@ -1,0 +1,17 @@
+# Changelog
+
+> Following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
+> and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+Versions up to 0.1.2 are in the
+[keri-watcher changelog](https://github.com/AABelkhiria/keri-watcher/blob/main/CHANGELOG.md).
+
+## [0.2.0]
+
+### Added
+
+- `RedbStore` implements `ReplyStore::remove_key_state_notices`.
+
+### Changed
+
+- The crate builds against `keri-kel` 0.2.0.
