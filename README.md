@@ -32,9 +32,9 @@ A `Kever` validates one identifier's log: inceptions, rotations and interactions
 weighted thresholds, partial rotations, witnesses and recovery rotations. A `Kevery` holds many
 identifiers' logs: it routes receipts, approves delegated events against their delegators' logs,
 escrows what cannot be decided yet, keeps replies (key state notices, end roles, locations and
-watcher registrations), answers queries and adjudicates watchers' reports. Two keripy defects are not
-followed: an older key state notice never replaces a newer one, and one signature offered in
-several encodings counts once toward a threshold, not once per encoding.
+watcher registrations), answers queries and adjudicates watchers' reports. An older key state
+notice never replaces a newer one, and one signature offered in several encodings counts once
+toward a threshold.
 
 A `Kevery` validates strictly by default, as a watcher does. Told which identifiers its process
 controls (`Kevery::owning`), it accepts their events from local offers (`Kevery::process_from`)
@@ -53,6 +53,7 @@ what became of it, handing back the messages of kinds it does not process, such 
 Nothing here reads a clock or a network: the first-seen time is an argument. A `Kevery` keeps its
 state in a `MemoryStore` by default, or through `Kevery::with_store` in any type implementing the
 `KelStore`, `EscrowStore`, `ReceiptStore` and `ReplyStore` traits.
+[keri-store-redb](crates/keri-store-redb), in this repository, keeps it in an embedded database.
 
 ## Use
 
@@ -82,8 +83,8 @@ fn validate(stream: &[u8], now: Timestamp) -> Result<Kever, Box<dyn std::error::
 
 ```bash
 cargo fmt --all -- --check
-cargo clippy --all-targets
-cargo test
+cargo clippy --workspace --all-targets
+cargo test --workspace
 cargo deny check
 ```
 

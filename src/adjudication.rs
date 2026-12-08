@@ -17,8 +17,8 @@
 //! The threshold defaults to every watcher, silent ones included; zero means the same.
 //!
 //! This ports keripy's `Adjudicator.adjudicate` and `diffState` (`src/keri/app/watching.py`), using
-//! keri-protocol's port of `diffState`. keripy reads the watchers from its observation records and
-//! emits a cue; here the caller names the watchers, and the decision is returned.
+//! keri-protocol's port of `diffState`. The caller names the watchers, and the decision is
+//! returned.
 
 use keri_protocol::event::key_state::{KeyStateRecord, StateComparison, StateDifference, compare};
 use keri_protocol::prefix::IdentifierPrefix;
@@ -69,7 +69,7 @@ pub enum Adjudication {
     /// Watchers report events that contradict the local log or each other, keripy's
     /// `keyStateDuplicitous`; the local state stands.
     Duplicitous(Vec<WatcherReport>),
-    /// Watchers ahead agree, but fewer than the threshold; keripy emits no cue.
+    /// Watchers ahead agree, but fewer than the threshold.
     Undecided,
 }
 

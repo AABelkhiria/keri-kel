@@ -7,6 +7,8 @@ on:
       - "Cargo.lock"
       - "fuzz/Cargo.toml"
       - "fuzz/Cargo.lock"
+      - "crates/**/Cargo.toml"
+      - "crates/**/Cargo.lock"
       - "deny.toml"
       - ".github/workflows/supply-chain.yml"
   push:
@@ -16,6 +18,8 @@ on:
       - "Cargo.lock"
       - "fuzz/Cargo.toml"
       - "fuzz/Cargo.lock"
+      - "crates/**/Cargo.toml"
+      - "crates/**/Cargo.lock"
       - "deny.toml"
       - ".github/workflows/supply-chain.yml"
   schedule:
@@ -37,3 +41,4 @@ jobs:
       - uses: taiki-e/install-action@cargo-deny
       - run: cargo deny check
       - run: cargo deny --manifest-path fuzz/Cargo.toml check
+      - run: cargo deny --manifest-path crates/keri-store-redb/fuzz/Cargo.toml check

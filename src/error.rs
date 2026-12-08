@@ -148,15 +148,8 @@ pub enum KelError {
     DelegationNotAnchored,
     /// A delegated rotation would supersede a delegated rotation, but its delegating event is not
     /// later in the delegator's log than the superseded rotation's.
-    ///
-    /// keripy documents two more ways to supersede: a later seal in the same delegating event, and
-    /// a delegating rotation superseding a delegating interaction at the same sequence number. Its
-    /// code raises `AttributeError` before reaching either rule and refuses the rotation, and so
-    /// does this validator, so that both agree on which events a log holds.
     SupersedingDelegationNotLater,
-    /// A delegated rotation would supersede an interaction that is not the latest event. keripy
-    /// compares against the delegating event of the latest event, which an interaction does not
-    /// have, and refuses the rotation once its delegator's log holds no seal of that interaction.
+    /// A delegated rotation would supersede an interaction that is not the latest event.
     SupersededWithoutDelegation,
     /// An event contradicts one already accepted at its sequence number.
     LikelyDuplicitous,

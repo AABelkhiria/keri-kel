@@ -547,7 +547,6 @@ impl Kever {
         }
         let next = self.sequence_number.saturating_add(1);
         if event.sequence_number() != next {
-            // keripy refuses an interaction out of sequence without distinguishing the direction.
             return Err(if event.sequence_number() > next {
                 KelError::OutOfOrder {
                     expected: next,
@@ -817,9 +816,8 @@ pub(crate) fn witness_keys(witnesses: &[IdentifierPrefix]) -> Vec<VerificationKe
 }
 
 /// keripy's `verifySigs`: keeps the signatures that verify against the key at their index, with
-/// that index. keripy raises `IndexError` for an index past the end; it is skipped here. keripy
-/// keeps every encoding of one key's signature and counts each toward a numeric threshold; only
-/// the first is kept here, so a key counts once.
+/// that index. An index past the end is skipped, and only the first signature of a key is kept, so
+/// a key counts once.
 pub(crate) fn verified(
     signatures: &[IndexedSignature],
     keys: &[VerificationKey],

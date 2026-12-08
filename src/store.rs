@@ -369,6 +369,13 @@ pub trait ReplyStore {
         notice: KeyStateNotice,
     ) -> Result<(), StoreError>;
 
+    /// Removes every notice kept about `identifier`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] when the store cannot be written.
+    fn remove_key_state_notices(&mut self, identifier: &str) -> Result<(), StoreError>;
+
     /// Returns the waiting reply with this SAID.
     ///
     /// # Errors
@@ -715,6 +722,11 @@ impl ReplyStore for MemoryStore {
         notice: KeyStateNotice,
     ) -> Result<(), StoreError> {
         self.notices.insert((identifier.to_owned(), source.to_owned()), notice);
+        Ok(())
+    }
+
+    fn remove_key_state_notices(&mut self, identifier: &str) -> Result<(), StoreError> {
+        self.notices.retain(|(reported, _), _| reported != identifier);
         Ok(())
     }
 
