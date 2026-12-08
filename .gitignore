@@ -5,6 +5,9 @@
 /fuzz/target/
 /fuzz/corpus/
 /fuzz/artifacts/
+/crates/keri-store-redb/fuzz/target/
+/crates/keri-store-redb/fuzz/corpus/
+/crates/keri-store-redb/fuzz/artifacts/
 
 # Reference-vector generator (tools/reference-vectors)
 /tools/reference-vectors/.venv/

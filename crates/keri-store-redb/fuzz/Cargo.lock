@@ -397,9 +397,7 @@ dependencies = [
 
 [[package]]
 name = "keri-kel"
-version = "0.1.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e8a7a382d51c63090348f1d1e67e790825e543f504a90b9f4acd1e6c02148d6"
+version = "0.2.0"
 dependencies = [
  "keri-cesr",
  "keri-protocol",
@@ -419,7 +417,7 @@ dependencies = [
 
 [[package]]
 name = "keri-store-redb"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "keri-kel",
  "keri-protocol",
@@ -574,9 +572,9 @@ checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
 name = "redb"
-version = "4.6.0"
+version = "4.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "096b1dd5ec053c9c2a5a26a93aafeadf73ebcb710ea54dc3151f17a8e20535ef"
+checksum = "39178e0a867f9e3eaa6292a4ab1dd3613f2519c5b564341e1e7b29b270736cc4"
 dependencies = [
  "libc",
 ]
@@ -668,9 +666,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",

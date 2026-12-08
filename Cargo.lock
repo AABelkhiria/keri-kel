@@ -553,7 +553,7 @@ dependencies = [
 
 [[package]]
 name = "keri-kel"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "keri-cesr",
@@ -565,11 +565,25 @@ dependencies = [
 
 [[package]]
 name = "keri-protocol"
-version = "0.2.1"
+version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9237399126b9f8603dfea097714da1bb8b18b93dafd56a9d33b74e7da19e5ee0"
+checksum = "65fafda3a3d37badec238f96d0853b3ff67204e6447fe77946c7957bfcc9f1e3"
 dependencies = [
  "keri-cesr",
+ "serde_json",
+]
+
+[[package]]
+name = "keri-store-redb"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "keri-cesr",
+ "keri-kel",
+ "keri-protocol",
+ "proptest",
+ "redb",
+ "serde",
  "serde_json",
 ]
 
@@ -744,6 +758,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "60aa6af80be32871323012e02e6e65f8a7cc7890931ae421d217ad8fe0df2ccf"
 dependencies = [
  "rand_core",
+]
+
+[[package]]
+name = "redb"
+version = "4.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "39178e0a867f9e3eaa6292a4ab1dd3613f2519c5b564341e1e7b29b270736cc4"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

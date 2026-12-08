@@ -1,27 +1,27 @@
 [package]
 name = "keri-store-redb"
-version.workspace = true
+version = "0.2.0"
 description = "A keri-kel store on redb: key event logs, escrows and replies kept in an embedded database"
-edition.workspace = true
-rust-version.workspace = true
-license.workspace = true
-repository.workspace = true
+edition = "2024"
+rust-version = "1.97"
+license = "Apache-2.0 OR MIT"
+repository = "https://github.com/AABelkhiria/keri-kel"
 documentation = "https://docs.rs/keri-store-redb"
 readme = "README.md"
-keywords.workspace = true
-categories.workspace = true
+keywords = ["keri", "kel", "store", "redb", "identity"]
+categories = ["cryptography"]
 
 [dependencies]
-keri-kel.workspace = true
-keri-protocol.workspace = true
-redb.workspace = true
-serde.workspace = true
-serde_json.workspace = true
+keri-kel = { version = "0.2.0", path = "../.." }
+keri-protocol = "0.2.3"
+redb = "4.4.0"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = { version = "1.0.157", default-features = false, features = ["std"] }
 
 [dev-dependencies]
-criterion.workspace = true
-keri-cesr.workspace = true
-proptest.workspace = true
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
+keri-cesr = { version = "0.1.0", features = ["crypto"] }
+proptest = { version = "1.11.0", default-features = false, features = ["std"] }
 
 [[bench]]
 name = "store"
