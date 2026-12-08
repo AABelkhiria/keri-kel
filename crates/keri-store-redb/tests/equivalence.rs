@@ -218,18 +218,23 @@ fn held<S: Store>(kevery: &mut Kevery<S>, identifiers: &[IdentifierPrefix]) -> R
     Ok(seen.join("\n"))
 }
 
-/// Offers the same messages to both, comparing outcomes and what is held after each.
+/// Offers the same messages to both, comparing outcomes and what is held after each. An index
+/// past the pool forgets the key state notices kept about every identifier.
 fn compare(order: &[usize], pool: &Pool) -> Result<(), Failure> {
     let now = Timestamp::parse(STAMP)?;
     let mut memory = Kevery::with_store(MemoryStore::new());
     let mut redb = Kevery::with_store(RedbStore::in_memory()?);
     for index in order {
-        let Some(message) = pool.messages.get(*index) else {
-            continue;
-        };
-        let expected = format!("{:?}", memory.process(message, &now));
-        assert_eq!(format!("{:?}", redb.process(message, &now)), expected);
-        assert_eq!(redb.process_escrows(&now)?, memory.process_escrows(&now)?);
+        if let Some(message) = pool.messages.get(*index) {
+            let expected = format!("{:?}", memory.process(message, &now));
+            assert_eq!(format!("{:?}", redb.process(message, &now)), expected);
+            assert_eq!(redb.process_escrows(&now)?, memory.process_escrows(&now)?);
+        } else {
+            for identifier in &pool.identifiers {
+                memory.forget_key_state_notices(identifier)?;
+                redb.forget_key_state_notices(identifier)?;
+            }
+        }
         assert_eq!(
             held(&mut redb, &pool.identifiers)?,
             held(&mut memory, &pool.identifiers)?
@@ -245,12 +250,31 @@ fn the_whole_pool_in_order() -> Result<(), Failure> {
     compare(&order, &pool)
 }
 
+/// A notice kept on redb is gone once forgotten, and both stores agree throughout.
+#[test]
+fn forgotten_notices_are_gone_from_both() -> Result<(), Failure> {
+    let pool = pool()?;
+    let now = Timestamp::parse(STAMP)?;
+    let identifier = pool.identifiers.first().ok_or("no identifier")?;
+    let forget = pool.messages.len();
+    compare(&[1, 9, forget, 9, forget], &pool)?;
+
+    let mut redb = Kevery::with_store(RedbStore::in_memory()?);
+    for index in [1, 9] {
+        redb.process(pool.messages.get(index).ok_or("no message")?, &now)?;
+    }
+    assert_ne!(redb.key_state_notices(identifier)?.len(), 0);
+    redb.forget_key_state_notices(identifier)?;
+    assert_eq!(redb.key_state_notices(identifier)?.len(), 0);
+    Ok(())
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(48))]
 
     /// Whatever the order, the redb store and the in-memory store agree after every message.
     #[test]
-    fn any_order_agrees(order in prop::collection::vec(0_usize..12, 0..30)) {
+    fn any_order_agrees(order in prop::collection::vec(0_usize..13, 0..30)) {
         let pool = pool().map_err(|error| TestCaseError::fail(error.to_string()))?;
         compare(&order, &pool).map_err(|error| TestCaseError::fail(error.to_string()))?;
     }

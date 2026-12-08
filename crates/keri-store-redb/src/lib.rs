@@ -182,6 +182,25 @@ impl RedbStore {
         })
     }
 
+    /// Removes every entry of `table` whose key starts with `prefix`.
+    fn remove_prefixed(&self, table: Table, prefix: &str) -> Result<(), StoreError> {
+        self.write(|transaction| {
+            let mut table = transaction.open_table(table).map_err(StoreError::new)?;
+            let mut keys = Vec::new();
+            for entry in table.range(prefix..).map_err(StoreError::new)? {
+                let (key, _) = entry.map_err(StoreError::new)?;
+                if !key.value().starts_with(prefix) {
+                    break;
+                }
+                keys.push(key.value().to_owned());
+            }
+            for key in &keys {
+                table.remove(key.as_str()).map_err(StoreError::new)?;
+            }
+            Ok(())
+        })
+    }
+
     fn count(&self, table: Table) -> Result<usize, StoreError> {
         let transaction = self.database.begin_read().map_err(StoreError::new)?;
         let table = transaction.open_table(table).map_err(StoreError::new)?;
@@ -442,6 +461,10 @@ impl ReplyStore for RedbStore {
         notice: KeyStateNotice,
     ) -> Result<(), StoreError> {
         self.put(NOTICES, &key(&[identifier, source]), &notice)
+    }
+
+    fn remove_key_state_notices(&mut self, identifier: &str) -> Result<(), StoreError> {
+        self.remove_prefixed(NOTICES, &key(&[identifier, ""]))
     }
 
     fn end_role(&self, controller: &str, role: &str, endpoint: &str) -> Result<Option<EndRoleRecord>, StoreError> {
