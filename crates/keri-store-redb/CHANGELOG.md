@@ -6,7 +6,7 @@
 Versions up to 0.1.2 are in the
 [keri-watcher changelog](https://github.com/AABelkhiria/keri-watcher/blob/main/CHANGELOG.md).
 
-## [0.2.0]
+## [0.2.0] - 2026-12-08
 
 ### Added
 
