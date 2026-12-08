@@ -91,6 +91,7 @@ impl<S: Store> Kevery<S> {
         let Verdict::Accepted(kept) = verdict else {
             return Ok(Processed::Escrowed(Escrow::UnverifiedReply));
         };
+        let kept = *kept;
         let record = EndRoleRecord {
             allowed: action == RouteAction::Add,
             kept,
@@ -121,6 +122,7 @@ impl<S: Store> Kevery<S> {
         let Verdict::Accepted(kept) = verdict else {
             return Ok(Processed::Escrowed(Escrow::UnverifiedReply));
         };
+        let kept = *kept;
         let record = LocationRecord {
             url: location.url().to_owned(),
             kept,

@@ -32,7 +32,7 @@ use crate::kevery::{EscrowedEvent, LoggedEvent, ValidatorReceipt, WaitingReceipt
 use crate::notice::KeyStateNotice;
 use crate::observation::ObservationRecord;
 use crate::query::EscrowedQuery;
-use crate::reply::{EscrowedReply, KeptReply, ReplySignatures};
+use crate::reply::{EscrowedReply, KeptReply, ReplyProof, ReplySignatures};
 
 /// A record a store keeps, written as bytes and read back.
 pub trait Record: Sized {
@@ -545,6 +545,35 @@ struct KeptMirror {
     reply: String,
     timestamp: String,
     signed_at: Option<String>,
+    /// Absent from records written before the signatures were kept.
+    #[serde(default)]
+    proof: Option<ProofMirror>,
+}
+
+#[derive(Serialize, Deserialize)]
+enum ProofMirror {
+    Couple(CoupleMirror),
+    Group(SignaturesMirror),
+}
+
+impl SignaturesMirror {
+    fn write(group: &ReplySignatures) -> Result<Self, KelError> {
+        Ok(Self {
+            signer: prefix_text(&group.signer)?,
+            s: hex(group.sequence_number),
+            d: said_text(group.said)?,
+            signatures: signatures_text(&group.signatures)?,
+        })
+    }
+
+    fn read(&self) -> Result<ReplySignatures, KelError> {
+        Ok(ReplySignatures {
+            signer: prefix(&self.signer)?,
+            sequence_number: number(&self.s)?,
+            said: said(&self.d)?,
+            signatures: signatures(&self.signatures)?,
+        })
+    }
 }
 
 impl KeptMirror {
@@ -553,6 +582,11 @@ impl KeptMirror {
             reply: event_text(&kept.reply)?,
             timestamp: kept.timestamp.as_str().to_owned(),
             signed_at: kept.signed_at.map(hex),
+            proof: match &kept.proof {
+                Some(ReplyProof::Couple(couple)) => Some(ProofMirror::Couple(CoupleMirror::write(couple)?)),
+                Some(ReplyProof::Group(group)) => Some(ProofMirror::Group(SignaturesMirror::write(group)?)),
+                None => None,
+            },
         })
     }
 
@@ -561,6 +595,11 @@ impl KeptMirror {
             reply: event(&self.reply)?,
             timestamp: timestamp(&self.timestamp)?,
             signed_at: self.signed_at.as_deref().map(number).transpose()?,
+            proof: match &self.proof {
+                Some(ProofMirror::Couple(couple)) => Some(ReplyProof::Couple(Box::new(couple.read()?))),
+                Some(ProofMirror::Group(group)) => Some(ReplyProof::Group(Box::new(group.read()?))),
+                None => None,
+            },
         })
     }
 }
@@ -611,14 +650,7 @@ impl EscrowedReplyMirror {
             groups: escrowed
                 .groups
                 .iter()
-                .map(|group: &ReplySignatures| {
-                    Ok(SignaturesMirror {
-                        signer: prefix_text(&group.signer)?,
-                        s: hex(group.sequence_number),
-                        d: said_text(group.said)?,
-                        signatures: signatures_text(&group.signatures)?,
-                    })
-                })
+                .map(SignaturesMirror::write)
                 .collect::<Result<_, KelError>>()?,
             since: escrowed.since.as_str().to_owned(),
         })
@@ -630,14 +662,7 @@ impl EscrowedReplyMirror {
             groups: self
                 .groups
                 .iter()
-                .map(|group| {
-                    Ok(ReplySignatures {
-                        signer: prefix(&group.signer)?,
-                        sequence_number: number(&group.s)?,
-                        said: said(&group.d)?,
-                        signatures: signatures(&group.signatures)?,
-                    })
-                })
+                .map(SignaturesMirror::read)
                 .collect::<Result<_, KelError>>()?,
             since: timestamp(&self.since)?,
         })

@@ -68,6 +68,7 @@ impl<S: Store> Kevery<S> {
         let Verdict::Accepted(kept) = verdict else {
             return Ok(Processed::Escrowed(Escrow::UnverifiedReply));
         };
+        let kept = *kept;
         if let Some(oobi) = observation.oobi_url() {
             self.store.hold_oobi(oobi).map_err(KelError::store)?;
         }

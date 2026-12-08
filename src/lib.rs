@@ -68,5 +68,5 @@ pub use lifetime::EscrowLifetimes;
 pub use notice::{KeyStateNotice, NoticeTrust};
 pub use observation::ObservationRecord;
 pub use query::{Answer, Answered, EscrowedQuery};
-pub use reply::{EscrowedReply, KeptReply, ReplySignatures};
+pub use reply::{EscrowedReply, KeptReply, ReplyProof, ReplySignatures};
 pub use store::{EscrowStore, KelStore, MemoryStore, ReceiptStore, ReplyStore, Store, StoreError};

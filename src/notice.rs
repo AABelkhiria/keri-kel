@@ -118,6 +118,7 @@ impl<S: Store> Kevery<S> {
         let Verdict::Accepted(kept) = verdict else {
             return Ok(Processed::Escrowed(Escrow::UnverifiedReply));
         };
+        let kept = *kept;
         let local = self
             .store
             .event(&identifier, state.sequence_number())

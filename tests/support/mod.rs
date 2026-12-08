@@ -13,9 +13,10 @@ use std::error::Error;
 use keri_cesr::crypto::signature::IndexedSignature;
 use keri_cesr::sequence::SequenceNumber;
 use keri_kel::{
-    Answer, Answered, Escrow, EscrowLifetimes, EscrowStore, KelError, Kevery, NoticeTrust, Origin, Processed,
+    Answer, Answered, Escrow, EscrowLifetimes, EscrowStore, KelError, KeptReply, Kevery, NoticeTrust, Origin,
+    Processed, ReplyProof,
 };
-use keri_protocol::attachment::SealSourceCouple;
+use keri_protocol::attachment::{AttachmentFraming, SealSourceCouple};
 use keri_protocol::event::timestamp::Timestamp;
 use keri_protocol::prefix::IdentifierPrefix;
 use keri_protocol::said::Said;
@@ -397,7 +398,87 @@ fn compare_delegables(kevery: &Kevery, expected: &Snapshot, context: &str) -> Re
     Ok(delegables.len())
 }
 
+/// A reply kept carries the signatures that established it: every one verifies, a group's against
+/// the keys of the event it names, and the reply reads back with them attached.
+fn proven(kevery: &Kevery, kept: &KeptReply, context: &str) -> Result<(), Box<dyn Error>> {
+    let raw = kept.reply().raw();
+    let proof = kept
+        .proof()
+        .ok_or_else(|| format!("{context}: a reply kept without its signatures"))?;
+    let signed = kept.signed(AttachmentFraming::Plain)?.ok_or("no message")?;
+    let pipelined = kept.signed(AttachmentFraming::Pipelined)?.ok_or("no message")?;
+    assert!(
+        pipelined
+            .get(raw.len()..)
+            .is_some_and(|attached| attached.starts_with(b"-V")),
+        "{context}"
+    );
+    let message = Message::from_bytes(&signed)?;
+    let framed = Message::from_bytes(&pipelined)?;
+    assert_eq!(
+        framed.attachments().receipt_couples(),
+        message.attachments().receipt_couples(),
+        "{context}"
+    );
+    assert_eq!(
+        framed.attachments().transferable_signature_groups(),
+        message.attachments().transferable_signature_groups(),
+        "{context}"
+    );
+    assert_eq!(message.event().raw(), raw, "{context}: the reply as kept");
+    let attachments = message.attachments();
+    match proof {
+        ReplyProof::Couple(couple) => {
+            assert_eq!(kept.signed_at(), None, "{context}");
+            couple.verifier().verify(couple.signature().raw(), raw)?;
+            assert_eq!(attachments.receipt_couples(), [(**couple).clone()], "{context}");
+            assert!(attachments.transferable_signature_groups().is_empty(), "{context}");
+        }
+        ReplyProof::Group(group) => {
+            assert_eq!(kept.signed_at(), Some(group.sequence_number()), "{context}");
+            let logged = kevery
+                .logged(group.signer(), group.sequence_number())?
+                .ok_or("no establishment event")?;
+            assert_eq!(logged.event().said(), Some(group.said().qb64()?.as_str()), "{context}");
+            let keys = logged.event().verification_keys()?;
+            assert!(!group.signatures().is_empty(), "{context}: no signature kept");
+            for signature in group.signatures() {
+                let key = keys.get(usize::try_from(signature.index())?).ok_or("no such key")?;
+                key.verify(signature.raw(), raw)?;
+            }
+            let [attached] = attachments.transferable_signature_groups() else {
+                return Err(format!("{context}: one group is attached").into());
+            };
+            assert_eq!(attached.identifier(), group.signer(), "{context}");
+            assert_eq!(attached.signatures(), group.signatures(), "{context}");
+            assert!(attachments.receipt_couples().is_empty(), "{context}");
+        }
+    }
+    Ok(())
+}
+
+/// Every reply kept about the identifiers of `expected` carries its signatures.
+fn compare_proofs(kevery: &Kevery, expected: &Snapshot, context: &str) -> Result<(), Box<dyn Error>> {
+    for identifier in &expected.states {
+        let prefix = IdentifierPrefix::from_qb64(&identifier.identifier)?;
+        for (_, notice) in kevery.key_state_notices(&prefix)? {
+            proven(kevery, notice.kept(), context)?;
+        }
+        for (_, _, record) in kevery.end_roles(&prefix)? {
+            proven(kevery, record.kept(), context)?;
+        }
+        for (_, record) in kevery.locations(&prefix)? {
+            proven(kevery, record.kept(), context)?;
+        }
+        for (_, _, record) in kevery.observations(&prefix)? {
+            proven(kevery, record.kept(), context)?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn compare(kevery: &Kevery, expected: &Snapshot, context: &str) -> Result<(), Box<dyn Error>> {
+    compare_proofs(kevery, expected, context)?;
     let misfits = compare_misfits(kevery, expected, context)? + compare_delegables(kevery, expected, context)?;
     assert_eq!(
         kevery.escrowed_event_count()? - misfits,
