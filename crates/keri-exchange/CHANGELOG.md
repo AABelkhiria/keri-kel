@@ -1,0 +1,16 @@
+# Changelog
+
+> Following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
+> and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] - 2026-12-09
+
+### Added
+
+- `Exchanger`, which verifies exchange messages against their sender's key event log, holds the
+  ones that cannot be verified yet and keeps the rest: `process`, `process_escrows`,
+  `expire_escrows`, `complete`, `lead`, `clone_message` and `serialize_message`.
+- `Route`, the handler of one route's messages, and `Cue`, what an exchanger did.
+- `Logs`, the logs signatures are verified against, implemented for `keri_kel::Kevery`.
+- `ExchangeStore` and `ExchangeEscrowStore`, with `MemoryStore`, and the records they hold:
+  `KeptExchange`, `EscrowedExchange` and `SignatureGroup`.
