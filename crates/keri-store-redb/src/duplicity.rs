@@ -6,7 +6,7 @@ use keri_protocol::event::timestamp::Timestamp;
 use redb::{ReadableDatabase, ReadableTable};
 use serde::{Deserialize, Serialize};
 
-use crate::{DUPLICITY, RedbStore, key, number, ordinal};
+use crate::{DUPLICITY, RedbStore, key, number, ordinal, reading};
 
 /// A source reporting an event at a sequence number where duplicity was seen.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -101,16 +101,16 @@ impl RedbStore {
     /// Returns [`StoreError`] when the database fails or holds a record it cannot read.
     pub fn duplicity(&self, identifier: &str) -> Result<Vec<(u128, Vec<Sighting>)>, StoreError> {
         let prefix = key(&[identifier, ""]);
-        let transaction = self.database.begin_read().map_err(StoreError::new)?;
-        let table = transaction.open_table(DUPLICITY).map_err(StoreError::new)?;
-        let mut found = Vec::new();
-        for entry in table.range(prefix.as_str()..).map_err(StoreError::new)? {
-            let (key, value) = entry.map_err(StoreError::new)?;
-            let Some(sequence_number) = key.value().strip_prefix(prefix.as_str()) else {
-                break;
-            };
-            found.push((number(sequence_number)?, read(value.value())?));
-        }
-        Ok(found)
+        reading!(self, DUPLICITY, |table| {
+            let mut found = Vec::new();
+            for entry in table.range(prefix.as_str()..).map_err(StoreError::new)? {
+                let (key, value) = entry.map_err(StoreError::new)?;
+                let Some(sequence_number) = key.value().strip_prefix(prefix.as_str()) else {
+                    break;
+                };
+                found.push((number(sequence_number)?, read(value.value())?));
+            }
+            Ok(found)
+        })
     }
 }
