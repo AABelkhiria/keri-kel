@@ -41,4 +41,5 @@ jobs:
       - uses: taiki-e/install-action@cargo-deny
       - run: cargo deny check
       - run: cargo deny --manifest-path fuzz/Cargo.toml check
+      - run: cargo deny --manifest-path crates/keri-exchange/fuzz/Cargo.toml check
       - run: cargo deny --manifest-path crates/keri-store-redb/fuzz/Cargo.toml check

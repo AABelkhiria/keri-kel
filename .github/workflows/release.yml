@@ -4,11 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       crate:
-        description: The crate to release; keri-kel first when both change
+        description: The crate to release; keri-kel first when several change
         required: true
         type: choice
         options:
           - keri-kel
+          - keri-exchange
           - keri-store-redb
 
 permissions:
