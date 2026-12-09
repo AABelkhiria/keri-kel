@@ -55,6 +55,9 @@ state in a `MemoryStore` by default, or through `Kevery::with_store` in any type
 `KelStore`, `EscrowStore`, `ReceiptStore` and `ReplyStore` traits.
 [keri-store-redb](crates/keri-store-redb), in this repository, keeps it in an embedded database.
 
+[keri-exchange](crates/keri-exchange), also here, verifies exchange messages (`exn`) against the
+logs a `Kevery` holds.
+
 ## Use
 
 ```rust

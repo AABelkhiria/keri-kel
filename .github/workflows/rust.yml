@@ -23,6 +23,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all -- --check
       - run: cargo fmt --manifest-path fuzz/Cargo.toml -- --check
+      - run: cargo fmt --manifest-path crates/keri-exchange/fuzz/Cargo.toml -- --check
       - run: cargo fmt --manifest-path crates/keri-store-redb/fuzz/Cargo.toml -- --check
       - run: cargo clippy --workspace --all-targets
       - run: cargo test --workspace
@@ -38,8 +39,11 @@ jobs:
         with:
           workspaces: |
             fuzz
+            crates/keri-exchange/fuzz
             crates/keri-store-redb/fuzz
       - run: cargo +nightly-2026-08-03 install cargo-fuzz --version 0.13.2 --locked
       - run: cargo +nightly-2026-08-03 fuzz build
+      - run: cargo +nightly-2026-08-03 fuzz build
+        working-directory: crates/keri-exchange
       - run: cargo +nightly-2026-08-03 fuzz build
         working-directory: crates/keri-store-redb

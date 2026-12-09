@@ -1,0 +1,31 @@
+[package]
+name = "keri-exchange"
+version = "0.1.0"
+description = "KERI exchange messages: verifying, escrowing and keeping exn messages and handing them to route handlers"
+edition = "2024"
+rust-version = "1.97"
+license = "Apache-2.0 OR MIT"
+repository = "https://github.com/AABelkhiria/keri-kel"
+documentation = "https://docs.rs/keri-exchange"
+readme = "README.md"
+keywords = ["keri", "exn", "exchange", "escrow", "identity"]
+categories = ["cryptography"]
+exclude = ["fuzz/"]
+
+[dependencies]
+keri-cesr = { version = "0.1.0", features = ["crypto"] }
+keri-kel = { version = "0.2.1", path = "../.." }
+keri-protocol = "0.2.3"
+
+[dev-dependencies]
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
+proptest = { version = "1.11.0", default-features = false, features = ["std"] }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = { version = "1.0.157", default-features = false, features = ["std"] }
+
+[[bench]]
+name = "process"
+harness = false
+
+[lints]
+workspace = true
