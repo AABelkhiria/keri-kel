@@ -1,6 +1,6 @@
 [package]
 name = "keri-store-redb"
-version = "0.2.0"
+version = "0.2.1"
 description = "A keri-kel store on redb: key event logs, escrows and replies kept in an embedded database"
 edition = "2024"
 rust-version = "1.97"

@@ -6,6 +6,14 @@
 Versions up to 0.1.2 are in the
 [keri-watcher changelog](https://github.com/AABelkhiria/keri-watcher/blob/main/CHANGELOG.md).
 
+## [0.2.1] - Unreleased
+
+### Added
+
+- `Session`, which commits what the stores sharing a database write during
+  `Session::atomically` together, or none of it when the work fails, and `AtomicError`.
+- `RedbStore::with_session`.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added
