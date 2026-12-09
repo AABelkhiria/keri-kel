@@ -5,6 +5,9 @@
 /fuzz/target/
 /fuzz/corpus/
 /fuzz/artifacts/
+/crates/keri-exchange/fuzz/target/
+/crates/keri-exchange/fuzz/corpus/
+/crates/keri-exchange/fuzz/artifacts/
 /crates/keri-store-redb/fuzz/target/
 /crates/keri-store-redb/fuzz/corpus/
 /crates/keri-store-redb/fuzz/artifacts/

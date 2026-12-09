@@ -1,0 +1,24 @@
+[package]
+name = "keri-exchange-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+keri-exchange = { path = ".." }
+keri-kel = { path = "../../.." }
+keri-protocol = "0.2.3"
+libfuzzer-sys = "0.4.13"
+serde_json = { version = "1.0.157", default-features = false, features = ["std"] }
+
+[[bin]]
+name = "offers"
+path = "fuzz_targets/offers.rs"
+test = false
+doc = false
+bench = false
