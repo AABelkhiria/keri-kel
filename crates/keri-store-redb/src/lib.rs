@@ -28,7 +28,8 @@
 //! not: [`RedbStore::record_duplicity`] and [`RedbStore::duplicity`].
 //!
 //! Each store method is one transaction: accepting an event, with moving the events it supersedes
-//! aside, commits together, but the several writes one message causes do not.
+//! aside, commits together, but the several writes one message causes do not, unless they are made
+//! within [`Session::atomically`], which commits whatever the stores of a [`Session`] write as one.
 
 #![forbid(unsafe_code)]
 
@@ -37,9 +38,11 @@
 pub struct ReadmeDoctests;
 
 mod duplicity;
+mod session;
 
 pub use duplicity::Sighting;
 pub use redb;
+pub use session::{AtomicError, Session};
 
 use std::path::Path;
 use std::sync::Arc;
@@ -86,10 +89,76 @@ const TABLES: [Table; 14] = [
     DUPLICITY,
 ];
 
+/// Runs `$look` on `$table`, within the transaction this thread has open if any.
+macro_rules! reading {
+    ($store:expr, $table:expr, |$name:ident| $look:expr) => {
+        $store.session.pending(|open| match open {
+            Some(transaction) => {
+                let $name = transaction.open_table($table).map_err(StoreError::new)?;
+                $look
+            }
+            None => {
+                let transaction = $store.session.database().begin_read().map_err(StoreError::new)?;
+                let $name = transaction.open_table($table).map_err(StoreError::new)?;
+                $look
+            }
+        })
+    };
+}
+pub(crate) use reading;
+
+/// Makes `change` within the transaction this thread has open, or else in one of its own.
+fn written(
+    session: &Session,
+    change: impl FnOnce(&WriteTransaction) -> Result<(), StoreError>,
+) -> Result<(), StoreError> {
+    session.pending(|open| {
+        if let Some(transaction) = open {
+            return change(transaction);
+        }
+        let transaction = session.database().begin_write().map_err(StoreError::new)?;
+        change(&transaction)?;
+        transaction.commit().map_err(StoreError::new)
+    })
+}
+
+fn tables(transaction: &WriteTransaction) -> Result<(), StoreError> {
+    for table in TABLES {
+        transaction.open_table(table).map_err(StoreError::new)?;
+    }
+    Ok(())
+}
+
+fn held<T: Record>(
+    table: &impl ReadableTable<&'static str, &'static [u8]>,
+    key: &str,
+) -> Result<Option<T>, StoreError> {
+    let Some(value) = table.get(key).map_err(StoreError::new)? else {
+        return Ok(None);
+    };
+    T::from_bytes(value.value()).map(Some).map_err(StoreError::new)
+}
+
+/// Every entry whose key starts with `prefix`, in key order, with the rest of its key.
+fn scanned<T: Record>(
+    table: &impl ReadableTable<&'static str, &'static [u8]>,
+    prefix: &str,
+) -> Result<Vec<(String, T)>, StoreError> {
+    let mut found = Vec::new();
+    for entry in table.range(prefix..).map_err(StoreError::new)? {
+        let (key, value) = entry.map_err(StoreError::new)?;
+        let Some(rest) = key.value().strip_prefix(prefix) else {
+            break;
+        };
+        found.push((rest.to_owned(), T::from_bytes(value.value()).map_err(StoreError::new)?));
+    }
+    Ok(found)
+}
+
 /// A [`keri_kel::Store`] in a redb database.
 #[derive(Debug)]
 pub struct RedbStore {
-    database: Arc<Database>,
+    session: Session,
 }
 
 impl RedbStore {
@@ -124,45 +193,32 @@ impl RedbStore {
         Self::ready(database)
     }
 
+    /// Keeps its tables in the database of `session`, writing within what it has open.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] when the tables cannot be set up.
+    pub fn with_session(session: Session) -> Result<Self, StoreError> {
+        written(&session, tables)?;
+        Ok(Self { session })
+    }
+
     /// Creates every table, so reading one never meets a table that does not exist yet.
     fn ready(database: impl Into<Arc<Database>>) -> Result<Self, StoreError> {
-        let database = database.into();
-        let transaction = database.begin_write().map_err(StoreError::new)?;
-        for table in TABLES {
-            transaction.open_table(table).map_err(StoreError::new)?;
-        }
-        transaction.commit().map_err(StoreError::new)?;
-        Ok(Self { database })
+        Self::with_session(Session::new(database.into()))
     }
 
     fn get<T: Record>(&self, table: Table, key: &str) -> Result<Option<T>, StoreError> {
-        let transaction = self.database.begin_read().map_err(StoreError::new)?;
-        let table = transaction.open_table(table).map_err(StoreError::new)?;
-        let Some(value) = table.get(key).map_err(StoreError::new)? else {
-            return Ok(None);
-        };
-        T::from_bytes(value.value()).map(Some).map_err(StoreError::new)
+        reading!(self, table, |table| held(&table, key))
     }
 
     /// Every entry whose key starts with `prefix`, in key order, with the rest of its key.
     fn scan<T: Record>(&self, table: Table, prefix: &str) -> Result<Vec<(String, T)>, StoreError> {
-        let transaction = self.database.begin_read().map_err(StoreError::new)?;
-        let table = transaction.open_table(table).map_err(StoreError::new)?;
-        let mut found = Vec::new();
-        for entry in table.range(prefix..).map_err(StoreError::new)? {
-            let (key, value) = entry.map_err(StoreError::new)?;
-            let Some(rest) = key.value().strip_prefix(prefix) else {
-                break;
-            };
-            found.push((rest.to_owned(), T::from_bytes(value.value()).map_err(StoreError::new)?));
-        }
-        Ok(found)
+        reading!(self, table, |table| scanned(&table, prefix))
     }
 
     fn write(&self, change: impl FnOnce(&WriteTransaction) -> Result<(), StoreError>) -> Result<(), StoreError> {
-        let transaction = self.database.begin_write().map_err(StoreError::new)?;
-        change(&transaction)?;
-        transaction.commit().map_err(StoreError::new)
+        written(&self.session, change)
     }
 
     fn put<T: Record>(&self, table: Table, key: &str, value: &T) -> Result<(), StoreError> {
@@ -202,10 +258,9 @@ impl RedbStore {
     }
 
     fn count(&self, table: Table) -> Result<usize, StoreError> {
-        let transaction = self.database.begin_read().map_err(StoreError::new)?;
-        let table = transaction.open_table(table).map_err(StoreError::new)?;
-        let length = table.len().map_err(StoreError::new)?;
-        usize::try_from(length).map_err(StoreError::new)
+        reading!(self, table, |table| {
+            usize::try_from(table.len().map_err(StoreError::new)?).map_err(StoreError::new)
+        })
     }
 
     /// Removes every entry of `table` for which `stale` holds, and returns how many.
@@ -544,16 +599,16 @@ impl ReplyStore for RedbStore {
     }
 
     fn oobis(&self) -> Result<Vec<String>, StoreError> {
-        let transaction = self.database.begin_read().map_err(StoreError::new)?;
-        let table = transaction.open_table(OOBIS).map_err(StoreError::new)?;
-        table
-            .iter()
-            .map_err(StoreError::new)?
-            .map(|entry| {
-                let (url, _) = entry.map_err(StoreError::new)?;
-                Ok(url.value().to_owned())
-            })
-            .collect()
+        reading!(self, OOBIS, |table| {
+            table
+                .iter()
+                .map_err(StoreError::new)?
+                .map(|entry| {
+                    let (url, _) = entry.map_err(StoreError::new)?;
+                    Ok(url.value().to_owned())
+                })
+                .collect()
+        })
     }
 
     fn escrowed_reply(&self, said: &str) -> Result<Option<EscrowedReply>, StoreError> {

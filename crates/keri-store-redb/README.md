@@ -26,7 +26,8 @@ with sequence numbers as 32 hexadecimal digits so a log reads in order; values a
 keri-kel's `Record` encoding for what a `Kevery` holds.
 
 Each store method is one transaction: accepting an event, with moving the events it supersedes
-aside, commits together, but the several writes one message causes do not.
+aside, commits together, but the several writes one message causes do not. Writes made within
+`Session::atomically` commit together, with those of any other store sharing the session.
 
 ## Testing
 
