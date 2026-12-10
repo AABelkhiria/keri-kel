@@ -4,12 +4,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use keri_cesr::crypto::signature::IndexedSignature;
 use keri_protocol::attachment::SealSourceCouple;
+use keri_protocol::event::query::QueryMessage;
 use keri_protocol::event::timestamp::Timestamp;
-use keri_protocol::serialization::SerializedEvent;
+use keri_protocol::serialization::{SadValue, SerializedEvent};
 use keri_protocol::stream::Message;
 
 use crate::error::TelError;
-use crate::record::{CredentialState, EscrowedTelEvent, LoggedTelEvent, Waiting};
+use crate::record::{CredentialState, EscrowedTelEvent, LoggedTelEvent, RegistryState, Waiting};
 use crate::store::{MemoryStore, TelEscrowStore, TelStore};
 use crate::tever::{Accepted, Logs, Offered, TelKind, Tever, verified};
 
@@ -275,6 +276,80 @@ impl<S: TelStore + TelEscrowStore> Tevery<S> {
     /// Returns [`TelError::Store`] when the store fails.
     pub fn escrowed_event_count(&self) -> Result<usize, TelError> {
         Ok(self.store.escrowed_tel_events()?.len())
+    }
+}
+
+/// What a query is answered with.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum Answer {
+    /// `tels`: the registry's events, then the credential's when one is asked for, to replay.
+    Replay {
+        /// Who the query says is asked, its `src`.
+        asked: Option<String>,
+        /// The events in order, each written with [`LoggedTelEvent::message`].
+        events: Vec<LoggedTelEvent>,
+    },
+    /// `tsn`: the registry's state, and the credential's when one is asked for and issued.
+    State {
+        /// The registry's state.
+        registry: Box<RegistryState>,
+        /// The credential's state.
+        credential: Option<Box<CredentialState>>,
+    },
+}
+
+impl<S: TelStore + TelEscrowStore> Tevery<S> {
+    /// Answers a `tels` or `tsn` query, keripy's `processQuery`: `None` when nothing is held of
+    /// what it asks for. The query's signatures are the caller's to check.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TelError::Query`] or [`TelError::Store`].
+    pub fn answer(&self, query: &QueryMessage, now: &Timestamp) -> Result<Option<Answer>, TelError> {
+        let arguments = query.query();
+        let registry = arguments.get_text("ri").ok_or(TelError::Query)?;
+        let credential = match arguments.get("i") {
+            None | Some(SadValue::Null) => None,
+            Some(SadValue::Text(credential)) => Some(credential.as_str()).filter(|text| !text.is_empty()),
+            Some(_) => return Err(TelError::Query),
+        };
+        match query.route() {
+            "tels" => {
+                let mut events = self.events(registry)?;
+                if let Some(credential) = credential {
+                    events.extend(self.events(credential)?);
+                }
+                let asked = arguments.get_text("src").map(str::to_owned);
+                Ok((!events.is_empty()).then_some(Answer::Replay { asked, events }))
+            }
+            "tsn" => {
+                let Some(tever) = self.tevers.get(registry) else {
+                    return Ok(None);
+                };
+                let credential = match credential {
+                    Some(credential) => tever.credential_state(&self.store, credential)?,
+                    None => None,
+                };
+                Ok(Some(Answer::State {
+                    registry: Box::new(tever.state(now)?),
+                    credential: credential.map(Box::new),
+                }))
+            }
+            _ => Err(TelError::Query),
+        }
+    }
+
+    /// Every event held for a registry or a credential, in order.
+    fn events(&self, identifier: &str) -> Result<Vec<LoggedTelEvent>, TelError> {
+        let mut events = Vec::new();
+        for number in 0.. {
+            let Some(event) = self.store.tel_event(identifier, number)? else {
+                break;
+            };
+            events.push(event);
+        }
+        Ok(events)
     }
 }
 

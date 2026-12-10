@@ -1,11 +1,14 @@
 //! What a store holds for a registry or credential event, and the states told of them.
 
+use keri_cesr::counter::{Counter, CounterCode};
 use keri_cesr::crypto::signature::IndexedSignature;
-use keri_protocol::attachment::SealSourceCouple;
+use keri_protocol::attachment::{AttachmentFraming, SealSourceCouple};
 use keri_protocol::event::timestamp::Timestamp;
 use keri_protocol::prefix::IdentifierPrefix;
 use keri_protocol::serialization::SerializedEvent;
 use serde::{Deserialize, Serialize};
+
+use crate::error::TelError;
 
 /// An accepted event with the issuer's event that anchors it and, for a registry with backers,
 /// their signatures.
@@ -56,6 +59,33 @@ impl LoggedTelEvent {
     #[must_use]
     pub fn backers(&self) -> &[IdentifierPrefix] {
         &self.backers
+    }
+
+    /// Returns the event followed by its attachments, as keripy's `cloneTvt` writes them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TelError::Encoding`] for an attachment that cannot be written.
+    pub fn message(&self) -> Result<Vec<u8>, TelError> {
+        let counter = |code, count: usize| {
+            let count = u32::try_from(count).map_err(TelError::encoding)?;
+            let counter = Counter::new(code, count).map_err(TelError::encoding)?;
+            counter.qb64_bytes().map_err(TelError::encoding)
+        };
+        let mut attachments = Vec::new();
+        if !self.backer_signatures.is_empty() {
+            let count = self.backer_signatures.len();
+            attachments.extend(counter(CounterCode::WITNESS_INDEXED_SIGNATURES, count)?);
+            for signature in &self.backer_signatures {
+                attachments.extend(signature.qb64_bytes().map_err(TelError::encoding)?);
+            }
+        }
+        let couple = self.anchor.attachment(AttachmentFraming::Plain);
+        attachments.extend(couple.map_err(TelError::encoding)?);
+        let mut message = self.event.raw().to_vec();
+        message.extend(counter(CounterCode::ATTACHED_MATERIAL_QUADLETS, attachments.len() / 4)?);
+        message.extend(attachments);
+        Ok(message)
     }
 }
 

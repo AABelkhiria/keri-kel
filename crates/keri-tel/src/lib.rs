@@ -7,9 +7,13 @@
 //! [`TelError::MissingAnchor`] or [`TelError::MissingBackerSignatures`], for the caller to offer
 //! again. The issuer's log is read through [`Logs`], which a [`keri_kel::Kevery`] implements.
 //!
+//! A [`Tevery`] holds many registries: it finds the registry an event is of, keeps the events
+//! that wait and offers them again on [`Tevery::process_escrows`], and answers `tels` and `tsn`
+//! queries.
+//!
 //! The credential events of a registry with backers (`bis`, `brv`) are not supported.
 //!
-//! This ports keripy's `Tever` (`src/keri/vdr/eventing.py`).
+//! This ports keripy's `Tever` and `Tevery` (`src/keri/vdr/eventing.py`).
 //!
 //! ```
 //! use keri_kel::Kevery;
@@ -39,4 +43,4 @@ pub use error::TelError;
 pub use record::{Anchor, CredentialState, EscrowedTelEvent, LoggedTelEvent, RegistryState, Waiting};
 pub use store::{MemoryStore, TelEscrowStore, TelStore};
 pub use tever::{Accepted, Logs, NO_BACKERS, TelKind, Tever};
-pub use tevery::{Processed, Tevery};
+pub use tevery::{Answer, Processed, Tevery};

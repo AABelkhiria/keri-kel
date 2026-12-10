@@ -51,6 +51,8 @@ pub enum TelError {
     Revoked,
     /// The issuer's log does not hold an event anchoring this one where the event says.
     MissingAnchor,
+    /// The query's route or arguments are not ones a registry answers.
+    Query,
     /// The event names no event of the issuer's log as its anchor.
     Unanchored,
     /// The event comes after one that is not held yet.
@@ -120,6 +122,7 @@ impl fmt::Display for TelError {
             Self::Issued => formatter.write_str("credential was issued by another event"),
             Self::Revoked => formatter.write_str("credential was revoked by another event"),
             Self::MissingAnchor => formatter.write_str("issuer's log does not anchor the event"),
+            Self::Query => formatter.write_str("query is not one a registry answers"),
             Self::Unanchored => formatter.write_str("event names no anchor"),
             Self::OutOfOrder => formatter.write_str("event comes after one that is not held"),
             Self::MissingBackerSignatures { needed, held } => {
