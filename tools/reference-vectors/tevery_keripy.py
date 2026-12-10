@@ -95,6 +95,27 @@ class Scenario:
         self.tevery.processEscrows()
         return self._snapshot({"name": name, "kind": "escrows", "message": ""})
 
+    def query(self, name, route, requester, **arguments):
+        """Offers the `Tevery` a query from `requester` and records what it cues."""
+        serder = eventing.query(route=route, query=arguments, stamp=STAMP)
+        self.tevery.cues.clear()
+        try:
+            self.tevery.processQuery(serder, source=coring.Prefixer(qb64=requester))
+            outcome = "Accepted"
+        except Exception as error:  # noqa: BLE001 - the error class is the datum being recorded
+            outcome = type(error).__name__
+        cues = []
+        while self.tevery.cues:
+            cue = dict(self.tevery.cues.popleft())
+            if "msgs" in cue:
+                cue["msgs"] = [bytes(msg).decode("utf-8") for msg in cue["msgs"]]
+            if not isinstance(cue["dest"], str):
+                cue["dest"] = cue["dest"].qb64
+            cues.append(cue)
+        step = {"name": name, "kind": "query", "outcome": outcome, "message": serder.raw.decode("utf-8"),
+                "cues": cues}
+        return self._snapshot(step)
+
     def further(self, name, serder, anchor=None, sigers=()):
         """An event keripy is not offered, kept for the port to be offered after the steps."""
         couple = (anchor.sn, anchor.said) if anchor is not None else None
@@ -225,8 +246,50 @@ def backed():
             .record())
 
 
+def queries():
+    c = Issuer(80)
+    backers = [signer(seed, transferable=False) for seed in (90, 91)]
+    names = [backer.verfer.qb64 for backer in backers]
+    asker = signer(95, transferable=False).verfer.qb64
+    vcp = registering.incept(c.pre, baks=[], toad=0, cnfg=["NB"], nonce=NONCE)
+    one, two = credential("one"), credential("two")
+    iss = registering.issue(one, vcp.pre, dt=STAMP)
+    rev = registering.revoke(one, vcp.pre, iss.said, dt=LATER)
+    with_backers = registering.incept(c.pre, baks=names, toad=1, cnfg=[], nonce=credential("another nonce"))
+    vrt = registering.rotate(with_backers.pre, with_backers.said, sn=1, toad=1, baks=names, cuts=[names[0]], adds=[])
+    events = (vcp, iss, rev, with_backers, vrt)
+    anchors = {serder.said: c.anchor(seal(serder)) for serder in events}
+    scenario = (Scenario("queries",
+                         "A registry without backers with a credential issued and revoked, and a registry"
+                         " with backers rotated once, asked for their events (`tels`) and states (`tsn`).")
+                .follow([vcp.pre, with_backers.pre], one=vcp.pre, two=vcp.pre)
+                .event("issuer_inception", c.log(c.icp)))
+    for anchor in anchors.values():
+        scenario.event(f"anchored_at_{anchor.sn}", c.log(anchor))
+    scenario.tel("inception", vcp, anchors[vcp.said])
+    scenario.tel("issuance", iss, anchors[iss.said])
+    scenario.tel("revocation", rev, anchors[rev.said])
+    scenario.tel("backed_inception", with_backers, anchors[with_backers.said],
+                 sigers=[backers[0].sign(ser=with_backers.raw, index=0), backers[1].sign(ser=with_backers.raw, index=1)])
+    scenario.tel("backed_rotation", vrt, anchors[vrt.said], sigers=[backers[1].sign(ser=vrt.raw, index=0)])
+    unknown = credential("no registry")
+    return (scenario
+            .query("events_of_a_registry", "tels", asker, ri=vcp.pre, i="", src=c.pre)
+            .query("events_of_a_registry_and_a_credential", "tels", asker, ri=vcp.pre, i=one, src=c.pre)
+            .query("events_of_a_registry_and_a_credential_not_issued", "tels", asker, ri=vcp.pre, i=two, src=c.pre)
+            .query("events_of_a_registry_with_backers", "tels", asker, ri=with_backers.pre, i="", src=c.pre)
+            .query("events_of_a_registry_not_held", "tels", asker, ri=unknown, i="", src=c.pre)
+            .query("state_of_a_registry", "tsn", asker, ri=vcp.pre, i="")
+            .query("state_of_a_registry_and_a_credential", "tsn", asker, ri=vcp.pre, i=one)
+            .query("state_of_a_registry_with_backers", "tsn", asker, ri=with_backers.pre, i="")
+            .query("state_of_a_registry_not_held", "tsn", asker, ri=unknown, i="")
+            .query("another_route", "logs", asker, ri=vcp.pre, i="")
+            .query("state_of_a_credential_not_issued", "tsn", asker, ri=vcp.pre, i=two)
+            .record())
+
+
 def main():
-    scenarios = [out_of_order(), anchorless(), backed()]
+    scenarios = [out_of_order(), anchorless(), backed(), queries()]
     fixture = {
         "schema_version": 1,
         "upstream": "https://github.com/WebOfTrust/keripy.git",

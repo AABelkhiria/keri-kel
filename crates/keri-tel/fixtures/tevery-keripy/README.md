@@ -22,11 +22,9 @@ Set `DYLD_LIBRARY_PATH` to your libsodium location if pysodium cannot find it.
 
 ## How the outcomes were recorded
 
-Each scenario runs keripy's `Kevery` and `Tevery`, unmodified, over temporary keripy databases.
-The issuer's key events are fed through keripy's parser (`event` steps); a registry or credential
-event is given to `Tevery.processEvent` with the couple naming the issuer's event that anchors it
-and the backers' signatures (`tel` steps); `Tevery.processEscrows` runs between them (`escrows`
-steps).
+Each scenario runs keripy's `Kevery` and `Tevery`, unmodified. Steps are the issuer's key events
+(`event`), registry and credential events given to `Tevery.processEvent` (`tel`),
+`Tevery.processEscrows` (`escrows`) and unsigned queries given to `Tevery.processQuery` (`query`).
 
 Each step records the message, `Accepted` or the error raised, every registry's and credential's
 state, the SAIDs keripy holds for each, and the SAIDs in its three escrows. A scenario ends with
@@ -34,10 +32,12 @@ state, the SAIDs keripy holds for each, and the SAIDs in its three escrows. A sc
 
 ## Contents
 
-Three scenarios, 52 steps in all:
+Four scenarios, 74 steps in all:
 
 - `out_of_order`: two registries of one issuer; credential events offered before their registry
   or their issuance.
 - `anchorless`: a registry and a credential offered before the issuer's log holds their anchors.
 - `backed_registry`: a registry with two backers; events waiting for signatures and for the event
   before them.
+- `queries`: a registry without backers and one with, asked for their events (`tels`) and their
+  states (`tsn`).
