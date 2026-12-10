@@ -11,6 +11,7 @@ on:
           - keri-kel
           - keri-exchange
           - keri-store-redb
+          - keri-tel
 
 permissions:
   contents: read
