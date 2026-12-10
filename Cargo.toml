@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = [".", "crates/keri-exchange", "crates/keri-store-redb"]
+members = [".", "crates/keri-exchange", "crates/keri-store-redb", "crates/keri-tel"]
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
