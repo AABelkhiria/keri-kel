@@ -3,13 +3,62 @@
 mod support;
 
 use keri_kel::Kevery;
-use keri_tel::{Processed, TelError, TelEscrowStore, TelStore, Tevery, Waiting};
+use keri_protocol::event::query::QueryMessage;
+use keri_tel::{Answer, Processed, TelError, TelEscrowStore, TelStore, Tevery, Waiting};
 use serde_json::Value;
 use support::{Failure, Step, fixture};
 
 /// Steps after which the port holds something else than keripy: the rotation offered before the
 /// one it follows is accepted with the signatures offered with it.
 const DIFFERENT: &[(&str, &str)] = &[("backed_registry", "sweep_with_the_registry_rotated_twice")];
+
+/// Queries keripy fails on that the port answers: a registry's state with a credential's, which
+/// is `true` here when the credential was issued.
+const ANSWERED: &[(&str, bool)] = &[
+    ("state_of_a_registry_and_a_credential", true),
+    ("state_of_a_credential_not_issued", false),
+];
+
+/// Compares the port's answer to a query with what keripy cued, and returns whether the step is
+/// one keripy fails on.
+fn answers(tevery: &Tevery, step: &Step, label: &str) -> Result<bool, Failure> {
+    let now = support::now()?;
+    let query = QueryMessage::from_serialized(step.message()?.event().clone())?;
+    let answer = tevery.answer(&query, &now);
+    let cue = step.cues.first();
+    let field = |name: &str| cue.and_then(|cue| cue.get(name));
+    let failing = ANSWERED.iter().find(|(name, _)| *name == step.name);
+    match answer {
+        Err(TelError::Query) => assert_eq!(step.outcome.as_deref(), Some("ValidationError"), "{label}"),
+        Err(error) => return Err(error.into()),
+        Ok(None) => assert!(
+            step.cues.is_empty() && step.outcome.as_deref() == Some("Accepted"),
+            "{label}"
+        ),
+        Ok(Some(Answer::Replay { asked, events })) => {
+            let mut messages = Vec::new();
+            for event in &events {
+                messages.push(Value::String(String::from_utf8(event.message()?)?));
+            }
+            assert_eq!(field("kin"), Some(&Value::from("replay")), "{label}");
+            assert_eq!(field("msgs"), Some(&Value::Array(messages)), "{label}: events");
+            assert_eq!(field("src"), asked.map(Value::String).as_ref(), "{label}: asked");
+        }
+        Ok(Some(Answer::State { registry, credential })) => {
+            assert_eq!(field("route"), Some(&Value::from("/tsn/registry")), "{label}");
+            assert_eq!(field("data"), Some(&serde_json::to_value(&registry)?), "{label}: state");
+            match failing {
+                Some((_, issued)) => {
+                    assert_eq!(step.outcome.as_deref(), Some("TypeError"), "{label}");
+                    assert_eq!(credential.is_some(), *issued, "{label}: credential");
+                }
+                None => assert!(credential.is_none() && step.cues.len() == 1, "{label}"),
+            }
+        }
+        Ok(Some(_)) => return Err("another answer".into()),
+    }
+    Ok(failing.is_some())
+}
 
 /// keripy's name for what became of an event.
 fn outcome(processed: &Result<Processed, TelError>) -> &'static str {
@@ -45,7 +94,7 @@ fn the_port_holds_what_keripy_holds_after_every_step() -> Result<(), Failure> {
     let fixture = fixture()?;
     assert_eq!(fixture.reference_sha, "4ce4cc79e06653f77342be1bf604086b89b1f090");
     let now = support::now()?;
-    let mut differed = 0;
+    let (mut differed, mut asked) = (0, 0);
     for scenario in &fixture.scenarios {
         let name = scenario.name.as_str();
         let mut logs: Kevery = Kevery::new();
@@ -61,6 +110,7 @@ fn the_port_holds_what_keripy_holds_after_every_step() -> Result<(), Failure> {
                     assert_eq!(Some(outcome(&processed)), step.outcome.as_deref(), "{label}: outcome");
                 }
                 "escrows" => tevery.process_escrows(&logs, &now)?,
+                "query" => asked += usize::from(answers(&tevery, step, &label)?),
                 other => return Err(format!("{label}: unknown kind {other}").into()),
             }
             if DIFFERENT.contains(&(name, step.name.as_str())) {
@@ -105,5 +155,6 @@ fn the_port_holds_what_keripy_holds_after_every_step() -> Result<(), Failure> {
         }
     }
     assert_eq!(differed, DIFFERENT.len());
+    assert_eq!(asked, ANSWERED.len());
     Ok(())
 }

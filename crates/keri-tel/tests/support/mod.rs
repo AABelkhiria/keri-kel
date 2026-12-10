@@ -44,6 +44,8 @@ pub(crate) struct Step {
     pub(crate) out_of_order: Vec<String>,
     pub(crate) anchorless: Vec<String>,
     pub(crate) unsigned: Vec<String>,
+    #[serde(default)]
+    pub(crate) cues: Vec<Value>,
 }
 
 impl Step {
