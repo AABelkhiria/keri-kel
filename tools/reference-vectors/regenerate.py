@@ -24,7 +24,7 @@ def main():
         sys.argv = [str(generator), "--write"]
         runpy.run_path(str(generator), run_name="__main__")
     if "--check" in sys.argv[1:] or "--check" in sys.orig_argv:
-        result = subprocess.run(["git", "diff", "--exit-code", "--stat", "--", "fixtures", "crates/keri-exchange/fixtures"], cwd=ROOT, check=False)
+        result = subprocess.run(["git", "diff", "--exit-code", "--stat", "--", "fixtures", "crates/keri-exchange/fixtures", "crates/keri-tel/fixtures"], cwd=ROOT, check=False)
         sys.exit(result.returncode)
 
 
