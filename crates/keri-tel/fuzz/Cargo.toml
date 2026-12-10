@@ -22,3 +22,10 @@ path = "fuzz_targets/offers.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "routed"
+path = "fuzz_targets/routed.rs"
+test = false
+doc = false
+bench = false
