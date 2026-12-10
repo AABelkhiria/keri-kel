@@ -7,9 +7,10 @@
 
 ### Added
 
-- `Tever`, one credential registry: `incept`, `update`, `from_state`, `state`,
-  `credential_state` and `credential_sequence_number`. An event is accepted once the issuer's log
-  anchors it and, for a registry with backers, enough of the backers signed.
+- `Tever`, one credential registry, which accepts an event once the issuer's log anchors it and
+  enough of its backers signed.
+- `Tevery`, many registries: it routes events to their registry, keeps and retries the ones that
+  wait, and answers `tels` and `tsn` queries.
 - `Logs`, the issuer's log anchors are looked up in, implemented for `keri_kel::Kevery`.
-- `TelStore`, with `MemoryStore`, and the records `LoggedTelEvent`, `RegistryState` and
-  `CredentialState`.
+- `TelStore` and `TelEscrowStore`, with `MemoryStore`, and the records `LoggedTelEvent`,
+  `EscrowedTelEvent`, `RegistryState` and `CredentialState`.
