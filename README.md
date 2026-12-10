@@ -58,6 +58,9 @@ state in a `MemoryStore` by default, or through `Kevery::with_store` in any type
 [keri-exchange](crates/keri-exchange), also here, verifies exchange messages (`exn`) against the
 logs a `Kevery` holds.
 
+[keri-tel](crates/keri-tel), also here, accepts the events of credential registries anchored in
+the logs a `Kevery` holds.
+
 ## Use
 
 ```rust
