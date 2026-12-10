@@ -134,7 +134,7 @@ class Scenario:
                 self.tevers[registry] = registering.Tever(serder=serder, seqner=seqner, saider=saider,
                                                          bigers=list(sigers), db=self.hby.db, reger=self.reger)
             outcome = "Accepted"
-        except Exception as error:  # the kind of refusal is what is recorded
+        except Exception as error:  # noqa: BLE001 - the error class is the datum being recorded
             outcome = type(error).__name__
         stream = message(serder, couple=couple, sigers=sigers)
         return self._snapshot({"name": name, "kind": "tel", "registry": registry, "outcome": outcome,
@@ -250,7 +250,6 @@ def backed():
     iss = registering.issue(one, vcp.pre, dt=STAMP)
     bis = registering.backerIssue(one, vcp.pre, 0, vcp.said, dt=STAMP)
     vrt = registering.rotate(vcp.pre, vcp.said, sn=1, toad=2, baks=names[:2], cuts=[names[0]], adds=[names[2]])
-    after = [names[1], names[2]]
     turned = [backers[1], backers[2]]
     strangers = altered(vrt, br=[names[2]], ba=[], bt="2")
     doubled = altered(vrt, ba=[names[2], names[2]])
