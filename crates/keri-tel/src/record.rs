@@ -2,6 +2,7 @@
 
 use keri_cesr::crypto::signature::IndexedSignature;
 use keri_protocol::attachment::SealSourceCouple;
+use keri_protocol::event::timestamp::Timestamp;
 use keri_protocol::prefix::IdentifierPrefix;
 use keri_protocol::serialization::SerializedEvent;
 use serde::{Deserialize, Serialize};
@@ -55,6 +56,77 @@ impl LoggedTelEvent {
     #[must_use]
     pub fn backers(&self) -> &[IdentifierPrefix] {
         &self.backers
+    }
+}
+
+/// What an event waits for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Waiting {
+    /// The event before it.
+    OutOfOrder,
+    /// The issuer's event that anchors it.
+    Anchor,
+    /// More of the backers' signatures.
+    BackerSignatures,
+}
+
+/// An event that waits, with what was offered with it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EscrowedTelEvent {
+    pub(crate) event: SerializedEvent,
+    pub(crate) anchor: SealSourceCouple,
+    pub(crate) backer_signatures: Vec<IndexedSignature>,
+    pub(crate) waiting: Waiting,
+    pub(crate) since: Timestamp,
+}
+
+impl EscrowedTelEvent {
+    /// Builds a waiting event, as a store reads it back.
+    #[must_use]
+    pub const fn new(
+        event: SerializedEvent,
+        anchor: SealSourceCouple,
+        backer_signatures: Vec<IndexedSignature>,
+        waiting: Waiting,
+        since: Timestamp,
+    ) -> Self {
+        Self {
+            event,
+            anchor,
+            backer_signatures,
+            waiting,
+            since,
+        }
+    }
+
+    /// Returns the event as it was received.
+    #[must_use]
+    pub const fn event(&self) -> &SerializedEvent {
+        &self.event
+    }
+
+    /// Returns the sequence number and SAID of the issuer's event said to anchor this one.
+    #[must_use]
+    pub const fn anchor(&self) -> &SealSourceCouple {
+        &self.anchor
+    }
+
+    /// Returns the backers' signatures offered with it, not all of which need verify.
+    #[must_use]
+    pub fn backer_signatures(&self) -> &[IndexedSignature] {
+        &self.backer_signatures
+    }
+
+    /// Returns what it waits for.
+    #[must_use]
+    pub const fn waiting(&self) -> Waiting {
+        self.waiting
+    }
+
+    /// Returns when it first waited.
+    #[must_use]
+    pub const fn since(&self) -> &Timestamp {
+        &self.since
     }
 }
 

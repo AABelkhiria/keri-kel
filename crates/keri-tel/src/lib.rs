@@ -33,8 +33,10 @@ pub mod error;
 pub mod record;
 pub mod store;
 pub mod tever;
+pub mod tevery;
 
 pub use error::TelError;
-pub use record::{Anchor, CredentialState, LoggedTelEvent, RegistryState};
-pub use store::{MemoryStore, TelStore};
+pub use record::{Anchor, CredentialState, EscrowedTelEvent, LoggedTelEvent, RegistryState, Waiting};
+pub use store::{MemoryStore, TelEscrowStore, TelStore};
 pub use tever::{Accepted, Logs, NO_BACKERS, TelKind, Tever};
+pub use tevery::{Processed, Tevery};

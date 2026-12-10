@@ -103,23 +103,37 @@ pub enum Accepted {
     Issued,
     /// A credential was revoked.
     Revoked,
+    /// A registry was created.
+    Incepted,
 }
 
 /// An event offered, read and checked against what it says of itself.
-struct Offered<'a> {
-    event: &'a SerializedEvent,
-    kind: TelKind,
-    identifier: &'a str,
+pub(crate) struct Offered<'a> {
+    pub(crate) event: &'a SerializedEvent,
+    pub(crate) kind: TelKind,
+    pub(crate) identifier: &'a str,
     number: &'a str,
-    sequence_number: u128,
-    said: &'a str,
+    pub(crate) sequence_number: u128,
+    pub(crate) said: &'a str,
     anchor: Option<SealSourceCouple>,
-    signatures: &'a [IndexedSignature],
+    pub(crate) signatures: &'a [IndexedSignature],
+    /// Whether the event is of a registry of the caller's own, taken before its backers signed.
+    pub(crate) own: bool,
 }
 
 impl<'a> Offered<'a> {
     fn read(message: &'a Message) -> Result<Self, TelError> {
-        let event = message.event();
+        let attachments = message.attachments();
+        let anchor = attachments.seal_source_couples().last().copied();
+        Self::of(message.event(), anchor, attachments.witness_signatures())
+    }
+
+    /// The event with its anchoring couple and the backers' signatures.
+    pub(crate) fn of(
+        event: &'a SerializedEvent,
+        anchor: Option<SealSourceCouple>,
+        signatures: &'a [IndexedSignature],
+    ) -> Result<Self, TelError> {
         let fields = event.sad();
         let found = text(fields, "t")?;
         let kind = TelKind::parse(found).ok_or_else(|| TelError::Kind {
@@ -150,7 +164,6 @@ impl<'a> Offered<'a> {
                 .map_err(TelError::event)?;
         }
         let number = text(fields, "s")?;
-        let attachments = message.attachments();
         Ok(Self {
             event,
             kind,
@@ -158,9 +171,21 @@ impl<'a> Offered<'a> {
             number,
             sequence_number: hex(number)?,
             said,
-            anchor: attachments.seal_source_couples().first().copied(),
-            signatures: attachments.witness_signatures(),
+            anchor,
+            signatures,
+            own: false,
         })
+    }
+
+    /// The registry the event is of.
+    pub(crate) fn registry(&self) -> Result<&'a str, TelError> {
+        match self.kind {
+            TelKind::RegistryInception | TelKind::RegistryRotation => Ok(self.identifier),
+            TelKind::Issuance | TelKind::Revocation => text(self.sad(), "ri"),
+            TelKind::BackedIssuance | TelKind::BackedRevocation => Err(TelError::Unsupported {
+                kind: self.kind.as_str(),
+            }),
+        }
     }
 
     fn sad(&self) -> &'a Sad {
@@ -206,7 +231,7 @@ impl<'a> Offered<'a> {
     ) -> Result<(SealSourceCouple, Vec<IndexedSignature>), TelError> {
         let signatures = verified(self.signatures, backers, self.event.raw());
         let anchor = self.anchored(logs, issuer)?.ok_or(TelError::MissingAnchor)?;
-        if signatures.len() < toad {
+        if !self.own && signatures.len() < toad {
             return Err(TelError::MissingBackerSignatures {
                 needed: toad,
                 held: signatures.len(),
@@ -277,7 +302,11 @@ fn toad(sad: &Sad, backers: usize) -> Result<usize, TelError> {
 }
 
 /// keripy's `verifySigs`: the signatures that verify, one for each backer.
-fn verified(signatures: &[IndexedSignature], backers: &[IdentifierPrefix], message: &[u8]) -> Vec<IndexedSignature> {
+pub(crate) fn verified(
+    signatures: &[IndexedSignature],
+    backers: &[IdentifierPrefix],
+    message: &[u8],
+) -> Vec<IndexedSignature> {
     let key = |index: u32| -> Option<&VerificationKey> {
         match backers.get(usize::try_from(index).ok()?)? {
             IdentifierPrefix::Basic(basic) => Some(basic.key()),
@@ -318,7 +347,14 @@ impl Tever {
     /// Returns a [`TelError`]; [`TelError::is_waiting`] tells an event that may be accepted
     /// later.
     pub fn incept<S: TelStore, L: Logs>(store: &mut S, logs: &L, message: &Message) -> Result<Self, TelError> {
-        let offered = Offered::read(message)?;
+        Self::incept_offered(store, logs, &Offered::read(message)?)
+    }
+
+    pub(crate) fn incept_offered<S: TelStore, L: Logs>(
+        store: &mut S,
+        logs: &L,
+        offered: &Offered<'_>,
+    ) -> Result<Self, TelError> {
         if offered.kind != TelKind::RegistryInception {
             return Err(TelError::Kind {
                 found: offered.kind.as_str().to_owned(),
@@ -394,14 +430,22 @@ impl Tever {
         logs: &L,
         message: &Message,
     ) -> Result<Accepted, TelError> {
-        let offered = Offered::read(message)?;
+        self.update_offered(store, logs, &Offered::read(message)?)
+    }
+
+    pub(crate) fn update_offered<S: TelStore, L: Logs>(
+        &mut self,
+        store: &mut S,
+        logs: &L,
+        offered: &Offered<'_>,
+    ) -> Result<Accepted, TelError> {
         match offered.kind {
             TelKind::RegistryInception => Err(TelError::Kind {
                 found: offered.kind.as_str().to_owned(),
             }),
-            TelKind::RegistryRotation => self.rotate(store, logs, &offered),
-            TelKind::Issuance => self.issue(store, logs, &offered),
-            TelKind::Revocation => self.revoke(store, logs, &offered),
+            TelKind::RegistryRotation => self.rotate(store, logs, offered),
+            TelKind::Issuance => self.issue(store, logs, offered),
+            TelKind::Revocation => self.revoke(store, logs, offered),
             TelKind::BackedIssuance | TelKind::BackedRevocation if self.no_backers => Err(TelError::Backerless),
             TelKind::BackedIssuance | TelKind::BackedRevocation => Err(TelError::Unsupported {
                 kind: offered.kind.as_str(),

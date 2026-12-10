@@ -51,6 +51,10 @@ pub enum TelError {
     Revoked,
     /// The issuer's log does not hold an event anchoring this one where the event says.
     MissingAnchor,
+    /// The event names no event of the issuer's log as its anchor.
+    Unanchored,
+    /// The event comes after one that is not held yet.
+    OutOfOrder,
     /// Fewer backers signed than the registry's threshold.
     MissingBackerSignatures {
         /// The threshold.
@@ -84,7 +88,10 @@ impl TelError {
     /// Returns whether the event may be accepted later, once more is known.
     #[must_use]
     pub const fn is_waiting(&self) -> bool {
-        matches!(self, Self::MissingAnchor | Self::MissingBackerSignatures { .. })
+        matches!(
+            self,
+            Self::MissingAnchor | Self::MissingBackerSignatures { .. } | Self::OutOfOrder
+        )
     }
 
     /// Returns whether the failure is the store's or the log's own, not the event's.
@@ -113,6 +120,8 @@ impl fmt::Display for TelError {
             Self::Issued => formatter.write_str("credential was issued by another event"),
             Self::Revoked => formatter.write_str("credential was revoked by another event"),
             Self::MissingAnchor => formatter.write_str("issuer's log does not anchor the event"),
+            Self::Unanchored => formatter.write_str("event names no anchor"),
+            Self::OutOfOrder => formatter.write_str("event comes after one that is not held"),
             Self::MissingBackerSignatures { needed, held } => {
                 write!(formatter, "{held} backers signed, {needed} needed")
             }
