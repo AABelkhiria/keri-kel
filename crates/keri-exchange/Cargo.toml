@@ -13,9 +13,9 @@ categories = ["cryptography"]
 exclude = ["fuzz/"]
 
 [dependencies]
-keri-cesr = { version = "0.1.0", features = ["crypto"] }
+keri-cesr = { version = "0.1.1", features = ["crypto"] }
 keri-kel = { version = "0.2.1", path = "../.." }
-keri-protocol = "0.2.3"
+keri-protocol = "0.2.4"
 
 [dev-dependencies]
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }

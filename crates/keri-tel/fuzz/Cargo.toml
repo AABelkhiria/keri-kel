@@ -11,7 +11,7 @@ cargo-fuzz = true
 
 [dependencies]
 keri-kel = { path = "../../.." }
-keri-protocol = "0.2.3"
+keri-protocol = "0.2.4"
 keri-tel = { path = ".." }
 libfuzzer-sys = "0.4.13"
 serde_json = { version = "1.0.157", default-features = false, features = ["std"] }

@@ -12,15 +12,15 @@ keywords = ["keri", "kel", "store", "redb", "identity"]
 categories = ["cryptography"]
 
 [dependencies]
-keri-kel = { version = "0.2.0", path = "../.." }
-keri-protocol = "0.2.3"
+keri-kel = { version = "0.2.1", path = "../.." }
+keri-protocol = "0.2.4"
 redb = "4.4.0"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.157", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
-keri-cesr = { version = "0.1.0", features = ["crypto"] }
+keri-cesr = { version = "0.1.1", features = ["crypto"] }
 proptest = { version = "1.11.0", default-features = false, features = ["std"] }
 
 [[bench]]
