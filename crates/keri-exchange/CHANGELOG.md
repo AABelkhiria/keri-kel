@@ -5,8 +5,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- `KeptExchange::payloads` and `EscrowedExchange::payloads`, the ESSR payloads (`-Z`) attached to
+  a message, and `with_payloads` to build them.
+
 ### Changed
 
+- A message whose attributes are a digest, such as `/essr/req`, is kept with its ESSR payloads
+  when they join to that digest. `ExchangeError::Sealed` now refuses one whose payloads are
+  missing or do not match.
 - Require `keri-cesr` 0.1.1.
 - Require `keri-protocol` 0.2.4.
 
