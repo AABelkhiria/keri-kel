@@ -1,6 +1,6 @@
 [package]
 name = "keri-exchange"
-version = "0.1.0"
+version = "0.1.1"
 description = "KERI exchange messages: verifying, escrowing and keeping exn messages and handing them to route handlers"
 edition = "2024"
 rust-version = "1.97"
