@@ -21,7 +21,7 @@ pub enum ExchangeError {
     UnverifiedSignature,
     /// Attached pathed material has no readable path.
     Pathed(Box<dyn Error + Send + Sync>),
-    /// The message's attributes are the digest of an encrypted payload, which is not supported.
+    /// The message's attributes are a digest that its ESSR payloads do not match, or it has none.
     Sealed,
     /// A handler is already registered for the route.
     RouteTaken {
@@ -71,7 +71,7 @@ impl fmt::Display for ExchangeError {
             Self::SignerEvent => formatter.write_str("the signatures name an event the sender's log does not hold"),
             Self::UnverifiedSignature => formatter.write_str("the sender's signature does not verify"),
             Self::Pathed(_) => formatter.write_str("attached pathed material has no readable path"),
-            Self::Sealed => formatter.write_str("encrypted exchange payloads are not supported"),
+            Self::Sealed => formatter.write_str("the ESSR payloads do not match the message's digest"),
             Self::RouteTaken { route } => write!(formatter, "a handler is already registered for {route}"),
             Self::Unverified => formatter.write_str("the signatures kept with the message do not verify"),
             Self::Encoding(_) => formatter.write_str("a value could not be written as CESR"),

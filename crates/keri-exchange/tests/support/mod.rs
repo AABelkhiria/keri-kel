@@ -42,6 +42,7 @@ pub(crate) struct Step {
     pub(crate) escrowed: Vec<String>,
     pub(crate) cues: Vec<Value>,
     pub(crate) handled: Vec<String>,
+    pub(crate) payloads: BTreeMap<String, Vec<String>>,
 }
 
 impl Step {

@@ -4,6 +4,7 @@ use core::time::Duration;
 use std::collections::{BTreeMap, VecDeque};
 
 use keri_cesr::counter::{Counter, CounterCode};
+use keri_cesr::crypto::digest::Digest;
 use keri_cesr::crypto::signature::IndexedSignature;
 use keri_cesr::crypto::verifier::VerificationKey;
 use keri_cesr::sequence::SequenceNumber;
@@ -14,7 +15,7 @@ use keri_protocol::event::timestamp::Timestamp;
 use keri_protocol::prefix::IdentifierPrefix;
 use keri_protocol::said::SaidVerification;
 use keri_protocol::serialization::{SadValue, SerializedEvent};
-use keri_protocol::stream::{Message, PathedMaterial};
+use keri_protocol::stream::{EssrPayload, Message, PathedMaterial};
 
 use crate::error::ExchangeError;
 use crate::record::{EscrowedExchange, KeptExchange, SignatureGroup, merge};
@@ -212,12 +213,13 @@ impl<S: Store> Exchanger<S> {
             .map(SignatureGroup::from_group)
             .collect();
         let pathed = attachments.pathed_material();
+        let payloads = attachments.essr_payloads();
         let mut outcome = Err(ExchangeError::Unsigned);
         if !couples.is_empty() {
-            outcome = Ok(self.offer_couples(&exchange, couples, pathed)?);
+            outcome = Ok(self.offer_couples(&exchange, couples, pathed, payloads)?);
         }
         if !groups.is_empty() {
-            outcome = Ok(self.offer_groups(logs, &exchange, &groups, pathed, now)?);
+            outcome = Ok(self.offer_groups(logs, &exchange, &groups, pathed, payloads, now)?);
         }
         outcome
     }
@@ -227,6 +229,7 @@ impl<S: Store> Exchanger<S> {
         exchange: &ExchangeMessage,
         couples: &[ReceiptCouple],
         pathed: &[PathedMaterial],
+        payloads: &[EssrPayload],
     ) -> Result<Processed, ExchangeError> {
         let sender = exchange.sender().unwrap_or_default();
         for couple in couples {
@@ -238,7 +241,7 @@ impl<S: Store> Exchanger<S> {
                 return Err(ExchangeError::UnverifiedSignature);
             }
         }
-        self.keep(exchange, &[], couples, pathed)
+        self.keep(exchange, &[], couples, pathed, payloads)
     }
 
     fn offer_groups<L: Logs>(
@@ -247,6 +250,7 @@ impl<S: Store> Exchanger<S> {
         exchange: &ExchangeMessage,
         groups: &[SignatureGroup],
         pathed: &[PathedMaterial],
+        payloads: &[EssrPayload],
         now: &Timestamp,
     ) -> Result<Processed, ExchangeError> {
         let sender = exchange.sender().unwrap_or_default();
@@ -263,10 +267,12 @@ impl<S: Store> Exchanger<S> {
             };
             match counted {
                 Some(counted) => verified.push(counted),
-                None => return self.wait(exchange, groups, pathed, now, signer, group.sequence_number),
+                None => {
+                    return self.wait(exchange, groups, (pathed, payloads), now, signer, group.sequence_number);
+                }
             }
         }
-        self.keep(exchange, &verified, &[], pathed)
+        self.keep(exchange, &verified, &[], pathed, payloads)
     }
 
     /// Holds the message with the signatures offered, cueing a query the first time.
@@ -274,7 +280,7 @@ impl<S: Store> Exchanger<S> {
         &mut self,
         exchange: &ExchangeMessage,
         groups: &[SignatureGroup],
-        pathed: &[PathedMaterial],
+        (pathed, payloads): (&[PathedMaterial], &[EssrPayload]),
         now: &Timestamp,
         signer: String,
         sequence_number: u128,
@@ -286,10 +292,12 @@ impl<S: Store> Exchanger<S> {
             message: exchange.serialized().clone(),
             groups: Vec::new(),
             pathed: Vec::new(),
+            payloads: Vec::new(),
             since: now.clone(),
         });
         merge(&mut waiting.groups, groups);
         waiting.pathed = pathed.to_vec();
+        waiting.payloads = payloads.to_vec();
         self.store.put_escrowed_exchange(&said, waiting)?;
         if first {
             self.cues.push_back(Cue::Query {
@@ -307,12 +315,13 @@ impl<S: Store> Exchanger<S> {
         groups: &[SignatureGroup],
         couples: &[ReceiptCouple],
         pathed: &[PathedMaterial],
+        payloads: &[EssrPayload],
     ) -> Result<Processed, ExchangeError> {
         for material in pathed {
             material.split().map_err(ExchangeError::pathed)?;
         }
-        if matches!(exchange.attributes(), Some(SadValue::Text(_))) {
-            return Err(ExchangeError::Sealed);
+        if let Some(SadValue::Text(digest)) = exchange.attributes() {
+            sealed(digest, payloads)?;
         }
         let route = exchange.route().unwrap_or_default();
         if self
@@ -328,6 +337,7 @@ impl<S: Store> Exchanger<S> {
             groups: Vec::new(),
             couples: Vec::new(),
             pathed: Vec::new(),
+            payloads: Vec::new(),
         });
         merge(&mut kept.groups, groups);
         for couple in couples {
@@ -336,6 +346,7 @@ impl<S: Store> Exchanger<S> {
             }
         }
         kept.pathed = pathed.to_vec();
+        kept.payloads = payloads.to_vec();
         self.store.put_exchange(&said, kept)?;
         if let Some(prior) = exchange.prior().filter(|prior| !prior.is_empty()) {
             self.store.put_response(prior, &said)?;
@@ -381,7 +392,16 @@ impl<S: Store> Exchanger<S> {
         for (said, waiting) in self.store.escrowed_exchanges()? {
             let outcome = ExchangeMessage::from_serialized(waiting.message.clone())
                 .map_err(ExchangeError::message)
-                .and_then(|exchange| self.offer_groups(logs, &exchange, &waiting.groups, &waiting.pathed, now));
+                .and_then(|exchange| {
+                    self.offer_groups(
+                        logs,
+                        &exchange,
+                        &waiting.groups,
+                        &waiting.pathed,
+                        &waiting.payloads,
+                        now,
+                    )
+                });
             match outcome {
                 Ok(Processed::Escrowed) => continue,
                 Ok(Processed::Saved) => saved = saved.saturating_add(1),
@@ -484,6 +504,19 @@ impl<S: Store> Exchanger<S> {
         message.extend(attached);
         Ok(Some(message))
     }
+}
+
+/// Checks that a message whose attributes are a digest carries the payloads it commits to.
+fn sealed(digest: &str, payloads: &[EssrPayload]) -> Result<(), ExchangeError> {
+    let joined: Vec<u8> = payloads
+        .iter()
+        .flat_map(|payload| payload.raw().iter().copied())
+        .collect();
+    let committed = Digest::from_qb64(digest).map_err(|_| ExchangeError::Sealed)?;
+    if payloads.is_empty() || !committed.verify(&joined) {
+        return Err(ExchangeError::Sealed);
+    }
+    Ok(())
 }
 
 /// The group with only the signatures that verify against the keys of the establishment event it

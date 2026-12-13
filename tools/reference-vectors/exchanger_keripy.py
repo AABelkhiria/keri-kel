@@ -20,8 +20,9 @@ import json
 import pathlib
 import sys
 
+from keri import kering
 from keri.app import habbing
-from keri.core import eventing, parsing, signing
+from keri.core import coring, counting, eventing, parsing, signing
 from keri.core.coring import MtrDex
 from keri.help import helping
 from keri.peer import exchanging
@@ -92,6 +93,19 @@ def exchange(sender, route, payload=None, prior=None, stamp=STAMP, embeds=None):
                                date=stamp, embeds=embeds)
 
 
+def sealed(sender, raws, dest):
+    """An `/essr/req` whose attributes are the digest of `raws` joined, with `raws` as its payloads."""
+    diger = coring.Diger(ser=b"".join(raws), code=MtrDex.Blake3_256)
+    serder, _ = exchanging.exchange(route="/essr/req", sender=sender, diger=diger, date=STAMP,
+                                    modifiers={"src": sender, "dest": dest})
+    return serder
+
+
+def payloads(raws):
+    group = counting.Counter(counting.Codens.ESSRPayloadGroup, count=len(raws), gvrsn=kering.Vrsn_1_0).qb64b
+    return group + b"".join(coring.Texter(raw=raw).qb64b for raw in raws)
+
+
 class Scenario:
     """Offers keripy one message at a time and snapshots what it holds after each."""
 
@@ -115,6 +129,8 @@ class Scenario:
         step["now"] = self.clock.stamp()
         step["saved"] = sorted(said for (said,), _ in db.exns.getItemIter())
         step["escrowed"] = sorted(said for (said,), _ in db.epse.getItemIter())
+        step["payloads"] = {said: [texter.qb64 for texter in db.essrs.get(keys=(said,))]
+                            for said in step["saved"] + step["escrowed"] if db.essrs.get(keys=(said,))}
         step["cues"] = list(self.exchanger.cues)
         self.exchanger.cues.clear()
         step["handled"] = list(self.handled)
@@ -291,6 +307,31 @@ def main():
                      .event("inception", c.log(c.icp))
                      .exchange("carrying", c.signed(carrying, end=end))
                      .exchange("carrying_before_the_log", late.signed(carried, end=tail))
+                     .event("late_inception", late.log(late.icp))
+                     .escrows("log_held", 1)
+                     .record())
+
+    # ESSR payloads.
+    c = Controller(80)
+    late = Controller(83)
+    dest = Controller(86).pre
+    one = [b"a sealed stream for the recipient"]
+    two = [b"the first half, ", b"the second half"]
+    single = sealed(c.pre, one, dest)
+    split = sealed(c.pre, two, dest)
+    mismatched = sealed(c.pre, [b"other bytes"], dest)
+    bare = sealed(c.pre, [b"never attached"], dest)
+    waiting = sealed(late.pre, one, dest)
+    scenarios.append(Scenario("essr_payloads",
+                              "A message whose attributes are a digest is kept with its payloads when"
+                              " they join to that digest, waits with them for its sender's log, and is"
+                              " refused without them or with others.")
+                     .event("inception", c.log(c.icp))
+                     .exchange("one_payload", c.signed(single, end=payloads(one)))
+                     .exchange("two_payloads", c.signed(split, end=payloads(two)))
+                     .exchange("other_payloads", c.signed(mismatched, end=payloads(one)))
+                     .exchange("no_payloads", c.signed(bare))
+                     .exchange("before_the_log", late.signed(waiting, end=payloads(one)))
                      .event("late_inception", late.log(late.icp))
                      .escrows("log_held", 1)
                      .record())

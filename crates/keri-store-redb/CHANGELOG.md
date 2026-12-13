@@ -10,6 +10,7 @@ Versions up to 0.1.2 are in the
 
 ### Changed
 
+- Require `keri-cesr` 0.1.2.
 - Require `keri-kel` 0.2.1.
 - Require `keri-protocol` 0.2.4.
 

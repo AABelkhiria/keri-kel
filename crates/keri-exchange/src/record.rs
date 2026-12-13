@@ -6,7 +6,7 @@ use keri_protocol::event::timestamp::Timestamp;
 use keri_protocol::prefix::IdentifierPrefix;
 use keri_protocol::said::Said;
 use keri_protocol::serialization::SerializedEvent;
-use keri_protocol::stream::{PathedMaterial, TransferableSignatureGroup};
+use keri_protocol::stream::{EssrPayload, PathedMaterial, TransferableSignatureGroup};
 
 /// A sender's signatures of a message, with the establishment event of its log whose keys made
 /// them.
@@ -98,6 +98,7 @@ pub struct KeptExchange {
     pub(crate) groups: Vec<SignatureGroup>,
     pub(crate) couples: Vec<ReceiptCouple>,
     pub(crate) pathed: Vec<PathedMaterial>,
+    pub(crate) payloads: Vec<EssrPayload>,
 }
 
 impl KeptExchange {
@@ -114,7 +115,15 @@ impl KeptExchange {
             groups,
             couples,
             pathed,
+            payloads: Vec::new(),
         }
+    }
+
+    /// Returns the message with the ESSR payloads attached to it.
+    #[must_use]
+    pub fn with_payloads(mut self, payloads: Vec<EssrPayload>) -> Self {
+        self.payloads = payloads;
+        self
     }
 
     /// Returns the message.
@@ -140,6 +149,12 @@ impl KeptExchange {
     pub fn pathed(&self) -> &[PathedMaterial] {
         &self.pathed
     }
+
+    /// Returns the ESSR payloads attached to the message.
+    #[must_use]
+    pub fn payloads(&self) -> &[EssrPayload] {
+        &self.payloads
+    }
 }
 
 /// An exchange message waiting for its sender's log or more signatures, with every signature
@@ -149,6 +164,7 @@ pub struct EscrowedExchange {
     pub(crate) message: SerializedEvent,
     pub(crate) groups: Vec<SignatureGroup>,
     pub(crate) pathed: Vec<PathedMaterial>,
+    pub(crate) payloads: Vec<EssrPayload>,
     pub(crate) since: Timestamp,
 }
 
@@ -165,8 +181,16 @@ impl EscrowedExchange {
             message,
             groups,
             pathed,
+            payloads: Vec::new(),
             since,
         }
+    }
+
+    /// Returns the message with the ESSR payloads last offered with it.
+    #[must_use]
+    pub fn with_payloads(mut self, payloads: Vec<EssrPayload>) -> Self {
+        self.payloads = payloads;
+        self
     }
 
     /// Returns the message.
@@ -185,6 +209,12 @@ impl EscrowedExchange {
     #[must_use]
     pub fn pathed(&self) -> &[PathedMaterial] {
         &self.pathed
+    }
+
+    /// Returns the ESSR payloads last offered with the message.
+    #[must_use]
+    pub fn payloads(&self) -> &[EssrPayload] {
+        &self.payloads
     }
 
     /// Returns when the message was first escrowed.

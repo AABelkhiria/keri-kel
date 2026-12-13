@@ -3,11 +3,19 @@
 > Following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 > and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.1] - 2026-12-13
+
+### Added
+
+- `KeptExchange::payloads` and `EscrowedExchange::payloads`, the ESSR payloads (`-Z`) attached to
+  a message, and `with_payloads` to build them.
 
 ### Changed
 
-- Require `keri-cesr` 0.1.1.
+- A message whose attributes are a digest, such as `/essr/req`, is kept with its ESSR payloads
+  when they join to that digest. `ExchangeError::Sealed` now refuses one whose payloads are
+  missing or do not match.
+- Require `keri-cesr` 0.1.2.
 - Require `keri-protocol` 0.2.4.
 
 ## [0.1.0] - 2026-12-09

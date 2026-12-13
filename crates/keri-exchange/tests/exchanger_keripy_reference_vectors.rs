@@ -2,9 +2,13 @@
 
 mod support;
 
+use std::collections::BTreeMap;
+
+use keri_cesr::texter::ByteText;
 use keri_exchange::{ExchangeEscrowStore, ExchangeStore};
 use keri_kel::Kevery;
 use keri_protocol::attachment::AttachmentFraming;
+use keri_protocol::stream::EssrPayload;
 use serde_json::Value;
 use support::{Failure, cue, exchanger, fixture, taken};
 
@@ -45,6 +49,15 @@ fn the_port_holds_what_keripy_holds_after_every_step() -> Result<(), Failure> {
                 .into_iter()
                 .map(|(said, _)| said)
                 .collect();
+            let mut payloads = BTreeMap::new();
+            for said in &saved {
+                let kept = exchanger.store().exchange(said)?.ok_or("kept")?;
+                payloads.insert(said.clone(), encoded(kept.payloads())?);
+            }
+            for (said, waiting) in exchanger.store().escrowed_exchanges()? {
+                payloads.insert(said, encoded(waiting.payloads())?);
+            }
+            payloads.retain(|_, held| !held.is_empty());
             let cues: Vec<Value> = exchanger.take_cues().iter().map(cue).collect();
             let handled = taken(&handled);
             if DIFFERENT.contains(&(name, step.name.as_str())) {
@@ -57,6 +70,7 @@ fn the_port_holds_what_keripy_holds_after_every_step() -> Result<(), Failure> {
             assert_eq!(escrowed, step.escrowed, "{label}: escrowed");
             assert_eq!(cues, step.cues, "{label}: cues");
             assert_eq!(handled, step.handled, "{label}: handled");
+            assert_eq!(payloads, step.payloads, "{label}: payloads");
         }
         if different {
             continue;
@@ -76,6 +90,14 @@ fn the_port_holds_what_keripy_holds_after_every_step() -> Result<(), Failure> {
         }
     }
     Ok(())
+}
+
+fn encoded(payloads: &[EssrPayload]) -> Result<Vec<String>, Failure> {
+    let mut texts = Vec::with_capacity(payloads.len());
+    for payload in payloads {
+        texts.push(ByteText::new(payload.raw())?.qb64()?);
+    }
+    Ok(texts)
 }
 
 #[test]
