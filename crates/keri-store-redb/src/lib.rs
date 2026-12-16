@@ -263,11 +263,10 @@ impl RedbStore {
         })
     }
 
-    /// Removes every entry of `table` for which `stale` holds, and returns how many.
+    /// Removes every entry of `table` for which `stale` holds, and returns how many. Nothing is
+    /// written when nothing is stale.
     fn expire<T: Record>(&self, table: Table, stale: impl Fn(&T) -> bool) -> Result<usize, StoreError> {
-        let mut removed = 0;
-        self.write(|transaction| {
-            let mut table = transaction.open_table(table).map_err(StoreError::new)?;
+        let keys: Vec<String> = reading!(self, table, |table| {
             let mut keys = Vec::new();
             for entry in table.iter().map_err(StoreError::new)? {
                 let (key, value) = entry.map_err(StoreError::new)?;
@@ -275,10 +274,25 @@ impl RedbStore {
                     keys.push(key.value().to_owned());
                 }
             }
+            Ok::<_, StoreError>(keys)
+        })?;
+        if keys.is_empty() {
+            return Ok(0);
+        }
+        let mut removed = 0;
+        self.write(|transaction| {
+            let mut table = transaction.open_table(table).map_err(StoreError::new)?;
             for key in &keys {
-                table.remove(key.as_str()).map_err(StoreError::new)?;
+                // It may have changed since it was read.
+                let still = match table.get(key.as_str()).map_err(StoreError::new)? {
+                    Some(value) => stale(&T::from_bytes(value.value()).map_err(StoreError::new)?),
+                    None => false,
+                };
+                if still {
+                    table.remove(key.as_str()).map_err(StoreError::new)?;
+                    removed += 1;
+                }
             }
-            removed = keys.len();
             Ok(())
         })?;
         Ok(removed)
