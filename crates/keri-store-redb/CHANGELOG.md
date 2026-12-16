@@ -14,6 +14,10 @@ Versions up to 0.1.2 are in the
 - Require `keri-kel` 0.2.1.
 - Require `keri-protocol` 0.2.4.
 
+### Fixed
+
+- Expiring escrows, receipts, replies or queries writes nothing when nothing has expired.
+
 ## [0.2.1] - 2026-12-09
 
 ### Added
